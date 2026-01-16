@@ -54,7 +54,7 @@ ROBOT_BASE_FRAME="${ROBOT_BASE_FRAME:-camera}"
 
 # Optional: wait for SLAM to start publishing TF/PointCloud2 before launching costmaps.
 WAIT_FOR_TF="${WAIT_FOR_TF:-1}"
-WAIT_SECS="${WAIT_SECS:-15}"
+WAIT_SECS="${WAIT_SECS:-0}"
 
 log "ROS_DISTRO=${ROS_DISTRO}"
 log "Launching: ydm_octomap_bridge/ydm_all_in_one.launch (frame_id=${FRAME_ID}, robot_base_frame=${ROBOT_BASE_FRAME})"

@@ -1577,6 +1577,11 @@ namespace ORB_SLAM3
 
     Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, const double &timestamp, string filename)
     {
+            // ═══════════════════════════════════════════════════════════════
+            // TIMING: Track Complete Frame
+            // ═══════════════════════════════════════════════════════════════
+            auto t_frame_total_start = std::chrono::high_resolution_clock::now();
+            
             // End-to-end pipeline profiling (per-frame stage timing)
             const bool ydm_pipe_profile = (std::getenv("YDM_PIPELINE_PROFILE") && std::string(std::getenv("YDM_PIPELINE_PROFILE")) == "1");
             int ydm_pipe_every = 1;
@@ -1605,6 +1610,23 @@ namespace ORB_SLAM3
         if(!mCurrDynamicRigidMask.empty())
             mPrevDynamicRigidMask = mCurrDynamicRigidMask.clone();
         mCurrDynamicRigidMask.release();
+
+        // Cache previous frame data for stride-based residual scheduling (RGBD only)
+        if (!mLastImGray.empty() && !mPrevDepthMeters.empty() && mLastFrame.isSet())
+        {
+            if (mResidualFrameHistory.empty() || mResidualFrameHistory.back().id != mLastFrame.mnId)
+            {
+                ResidualFrameState s;
+                s.id = mLastFrame.mnId;
+                s.gray = mLastImGray.clone();
+                s.depth = mPrevDepthMeters.clone();
+                s.Tcw = mLastFrame.GetPose();
+                mResidualFrameHistory.push_back(s);
+                const size_t kMaxHistory = 10;
+                while (mResidualFrameHistory.size() > kMaxHistory)
+                    mResidualFrameHistory.pop_front();
+            }
+        }
 
         mImGray = imRGB;
         cv::Mat imDepth = imD;
@@ -1748,6 +1770,8 @@ namespace ORB_SLAM3
 
     Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat &im, const double &timestamp, string filename)
     {
+        auto t_frame_total_start = std::chrono::high_resolution_clock::now();
+        
         // Store previous frame image for Optical Flow
         if(!mImGray.empty())
             mLastImGray = mImGray.clone();
@@ -1802,7 +1826,22 @@ namespace ORB_SLAM3
 #endif
 
         lastID = mCurrentFrame.mnId;
+        
+        auto t_track_start = std::chrono::high_resolution_clock::now();
         Track();
+        auto t_track_end = std::chrono::high_resolution_clock::now();
+        double time_track = std::chrono::duration<double, std::milli>(t_track_end - t_track_start).count();
+        
+        auto t_frame_total_end = std::chrono::high_resolution_clock::now();
+        double time_frame_total = std::chrono::duration<double, std::milli>(t_frame_total_end - t_frame_total_start).count();
+        
+        std::cout << "\n╔═══════════════════════════════════════╗\n";
+        std::cout << "║  GrabImageRGBD Timing                 ║\n";
+        std::cout << "╠═══════════════════════════════════════╣\n";
+        std::cout << "║ Track()           : " << std::setw(6) << std::fixed << std::setprecision(2) << time_track << " ms     ║\n";
+        std::cout << "║ ───────────────────────────────────── ║\n";
+        std::cout << "║ TOTAL GrabImage   : " << std::setw(6) << std::fixed << std::setprecision(2) << time_frame_total << " ms     ║\n";
+        std::cout << "╚═══════════════════════════════════════╝\n" << std::endl;
 
         return mCurrentFrame.GetPose();
     }
@@ -2255,6 +2294,19 @@ namespace ORB_SLAM3
                     {
 
                         Verbose::PrintMess("A new map is started...", Verbose::VERBOSITY_NORMAL);
+
+                        // ✅ FIX C: Reset refined temporal state when tracking is lost
+                        mDynamicObjectCleaner.ResetRefinedTemporal();
+                        mResidualCache = ResidualCache();
+                        mResidualFrameHistory.clear();
+                        mReusedMotionMask.release();
+                        mReusedValidMask.release();
+                        mCurrFlowPrevToCurr.release();
+                        mCurrResidual.release();
+                        mCurrResidualValidMask.release();
+                        mCurrResidualMotionMask.release();
+                        mCurrResidualThr = 0.0f;
+                        mCurrResidualFrameId = 0;
 
                         if (pCurrentMap->KeyFramesInMap() < 10)
                         {
@@ -3254,148 +3306,280 @@ namespace ORB_SLAM3
         }
 
         // DIO-SLAM style dynamic keypoint filtering (requires predicted pose)
-        // Compute FlowNet + ego-compensated residual ONCE, then reuse across modules.
-        // NEW: If YDM_BG_PEEL=1, use iterative background peeling with GN pose refinement (Option B)
+        // NEW: Residual scheduling (stride) + reuse/warp for intermediate frames
         if ((mSensor == System::RGBD || mSensor == System::IMU_RGBD) &&
-            !mLastImGray.empty() && !mPrevDepthMeters.empty())
+            !mImGray.empty() && !mCurrDepthMeters.empty())
         {
-            const Sophus::SE3f TcwPrev = mLastFrame.GetPose();
-            Sophus::SE3f TcwCurr = mCurrentFrame.GetPose();  // Initial pose from motion model
+            const bool ydm_debug_sched = (std::getenv("YDM_DEBUG_SCHED") && std::string(std::getenv("YDM_DEBUG_SCHED")) == "1");
+
+            int residual_stride = 3;
+            if (const char* env = std::getenv("YDM_RESIDUAL_STRIDE"))
+            {
+                try { residual_stride = std::stoi(std::string(env)); } catch (...) { residual_stride = 3; }
+            }
+            if (residual_stride < 1) residual_stride = 1;
+
+            int max_reuse = std::max(0, residual_stride - 1);
+            if (const char* env = std::getenv("YDM_RESIDUAL_MAX_REUSE"))
+            {
+                try { max_reuse = std::stoi(std::string(env)); } catch (...) { max_reuse = std::max(0, residual_stride - 1); }
+                if (max_reuse < 0) max_reuse = 0;
+            }
+
+            const bool enable_reuse = (std::getenv("YDM_RESIDUAL_REUSE") == nullptr ||
+                                       std::string(std::getenv("YDM_RESIDUAL_REUSE")) != "0");
+            const bool enable_warp_reuse = (std::getenv("YDM_RESIDUAL_WARP_REUSE") &&
+                                            std::string(std::getenv("YDM_RESIDUAL_WARP_REUSE")) == "1");
+
+            const long unsigned int t_id = mCurrentFrame.mnId;
+            const int cache_age = (mResidualCache.valid && t_id >= mResidualCache.frame_id)
+                                      ? static_cast<int>(t_id - mResidualCache.frame_id)
+                                      : 999999;
+
+            // Invalidate cache on size changes
+            if (mResidualCache.valid)
+            {
+                if (!mResidualCache.motionMask.empty() && mResidualCache.motionMask.size() != mImGray.size())
+                    mResidualCache.valid = false;
+                if (!mResidualCache.validMask.empty() && mResidualCache.validMask.size() != mImGray.size())
+                    mResidualCache.valid = false;
+                if (!mResidualCache.flowPrevToCurr.empty() && mResidualCache.flowPrevToCurr.size() != mImGray.size())
+                    mResidualCache.valid = false;
+            }
+
+            if (!mResidualFrameHistory.empty() &&
+                !mResidualFrameHistory.back().gray.empty() &&
+                mResidualFrameHistory.back().gray.size() != mImGray.size())
+            {
+                mResidualFrameHistory.clear();
+                mResidualCache.valid = false;
+                mReusedMotionMask.release();
+                mReusedValidMask.release();
+            }
+
+            const bool needResidual = (!mResidualCache.valid) || (cache_age >= residual_stride) ||
+                                      (residual_stride > 1 && (t_id % residual_stride == 0));
+
+            bool okResidual = false;
+            std::string reuse_mode = "none";
+            long unsigned int used_prev_id = 0;
+            int used_stride = residual_stride;
 
             cv::Mat flowPrevToCurr, residual, validMask, motionMask;
             float thr = 0.0f;
-            bool okResidual = false;
 
-            // Check if BG peeling is enabled
-            const char* env_bg_peel = std::getenv("YDM_BG_PEEL");
-            const bool use_bg_peel = (env_bg_peel && std::string(env_bg_peel) == "1");
-
-            if (use_bg_peel)
-            {
-                // ✅ Phase 1: Pure optical flow - staticPriorMask ONLY from valid depth, NO YOLO influence
-                cv::Mat staticPriorMask;
-                if (!mPrevDepthMeters.empty() && mPrevDepthMeters.type() == CV_32FC1)
+            auto find_state = [&](long unsigned int id, ResidualFrameState &out) -> bool {
+                for (auto it = mResidualFrameHistory.rbegin(); it != mResidualFrameHistory.rend(); ++it)
                 {
-                    cv::Mat validDepthMask = cv::Mat::zeros(mPrevDepthMeters.size(), CV_8UC1);
-                    for (int y = 0; y < mPrevDepthMeters.rows; ++y)
+                    if (it->id == id)
                     {
-                        const float *dptr = mPrevDepthMeters.ptr<float>(y);
-                        uchar *vptr = validDepthMask.ptr<uchar>(y);
-                        for (int x = 0; x < mPrevDepthMeters.cols; ++x)
-                        {
-                            const float z = dptr[x];
-                            if (z > 0.0f && std::isfinite(z))
-                                vptr[x] = 255;
-                        }
+                        out = *it;
+                        return true;
                     }
+                }
+                return false;
+            };
 
-                    // ✅ REMOVED: dynamicSemanticMask construction that polluted MAD statistics
-                    // Now staticPriorMask is pure depth-based, independent of YOLO detection
-                    staticPriorMask = validDepthMask;
+            if (needResidual)
+            {
+                ResidualFrameState prev_state;
+                bool has_prev = false;
+                if (t_id >= static_cast<long unsigned int>(residual_stride))
+                {
+                    const long unsigned int prefer_prev = t_id - static_cast<long unsigned int>(residual_stride);
+                    if (find_state(prefer_prev, prev_state))
+                    {
+                        has_prev = true;
+                        used_prev_id = prefer_prev;
+                        used_stride = residual_stride;
+                    }
+                }
+                if (!has_prev && t_id >= 1)
+                {
+                    const long unsigned int fallback_prev = t_id - 1;
+                    if (find_state(fallback_prev, prev_state))
+                    {
+                        has_prev = true;
+                        used_prev_id = fallback_prev;
+                        used_stride = 1;
+                    }
                 }
 
-                // Option B: Iterative BG peeling (pose unchanged, only refine mask)
-                okResidual = mDynamicObjectCleaner.RefineMotionWithFlowPeeling(
-                    mLastImGray,
-                    mPrevDepthMeters,
-                    TcwPrev,
-                    mImGray,
-                    mCurrentFrame.mK_,
-                    TcwCurr,  // Used for computation but NOT updated
-                    flowPrevToCurr,
-                    residual,
-                    validMask,
-                    motionMask,
-                    thr,
-                    staticPriorMask);
-                // Note: pose remains unchanged, we only get refined residual/mask
+                if (has_prev && !prev_state.gray.empty() && !prev_state.depth.empty() &&
+                    prev_state.gray.size() == mImGray.size() && prev_state.depth.size() == mImGray.size())
+                {
+                    const Sophus::SE3f TcwPrev = prev_state.Tcw;
+                    Sophus::SE3f TcwCurr = mCurrentFrame.GetPose();
+
+                    // Check if BG peeling is enabled
+                    const char* env_bg_peel = std::getenv("YDM_BG_PEEL");
+                    const bool use_bg_peel = (env_bg_peel && std::string(env_bg_peel) == "1");
+
+                    if (use_bg_peel)
+                    {
+                        cv::Mat staticPriorMask;
+                        if (prev_state.depth.type() == CV_32FC1)
+                        {
+                            cv::Mat validDepthMask = cv::Mat::zeros(prev_state.depth.size(), CV_8UC1);
+                            for (int y = 0; y < prev_state.depth.rows; ++y)
+                            {
+                                const float *dptr = prev_state.depth.ptr<float>(y);
+                                uchar *vptr = validDepthMask.ptr<uchar>(y);
+                                for (int x = 0; x < prev_state.depth.cols; ++x)
+                                {
+                                    const float z = dptr[x];
+                                    if (z > 0.0f && std::isfinite(z))
+                                        vptr[x] = 255;
+                                }
+                            }
+                            staticPriorMask = validDepthMask;
+                        }
+
+                        okResidual = mDynamicObjectCleaner.RefineMotionWithFlowPeeling(
+                            prev_state.gray,
+                            prev_state.depth,
+                            TcwPrev,
+                            mImGray,
+                            mCurrentFrame.mK_,
+                            TcwCurr,
+                            flowPrevToCurr,
+                            residual,
+                            validMask,
+                            motionMask,
+                            thr,
+                            staticPriorMask);
+                    }
+                    else
+                    {
+                        okResidual = mDynamicObjectCleaner.ComputeFlowAndResidualRGBD(
+                            prev_state.gray,
+                            prev_state.depth,
+                            TcwPrev,
+                            mImGray,
+                            TcwCurr,
+                            mCurrentFrame.mK_,
+                            flowPrevToCurr,
+                            residual,
+                            validMask,
+                            motionMask,
+                            thr);
+                    }
+                }
+
+                if (ydm_pipe_profile)
+                {
+                    const auto t1 = std::chrono::steady_clock::now();
+                    ms_residual = ms_since(t, t1);
+                    t = t1;
+                }
+
+                if (okResidual)
+                {
+                    mCurrFlowPrevToCurr = flowPrevToCurr;
+                    mCurrResidual = residual;
+                    mCurrResidualValidMask = validMask;
+                    mCurrResidualMotionMask = motionMask;
+                    mCurrResidualThr = thr;
+                    mCurrResidualFrameId = mCurrentFrame.mnId;
+
+                    mResidualCache.valid = true;
+                    mResidualCache.frame_id = t_id;
+                    mResidualCache.prev_id = used_prev_id;
+                    mResidualCache.stride = used_stride;
+                    mResidualCache.motionMask = motionMask.clone();
+                    mResidualCache.validMask = validMask.clone();
+                    mResidualCache.residual = residual.clone();
+                    mResidualCache.thr = thr;
+                    mResidualCache.flowPrevToCurr = flowPrevToCurr.clone();
+
+                    mReusedMotionMask = motionMask;
+                    mReusedValidMask = validMask;
+                    reuse_mode = "run";
+                }
+                else
+                {
+                    mResidualCache.valid = false;
+                    mReusedMotionMask.release();
+                    mReusedValidMask.release();
+                    mDynamicObjectCleaner.ResetRefinedTemporal();
+                }
+            }
+            else if (enable_reuse && mResidualCache.valid && cache_age <= max_reuse)
+            {
+                const bool size_ok = (!mResidualCache.motionMask.empty() &&
+                                      mResidualCache.motionMask.size() == mImGray.size() &&
+                                      mResidualCache.motionMask.type() == CV_8UC1);
+                const bool valid_ok = (!mResidualCache.validMask.empty() &&
+                                       mResidualCache.validMask.size() == mImGray.size() &&
+                                       mResidualCache.validMask.type() == CV_8UC1);
+
+                if (size_ok)
+                {
+                    if (enable_warp_reuse && !mResidualCache.flowPrevToCurr.empty() &&
+                        mResidualCache.flowPrevToCurr.size() == mImGray.size())
+                    {
+                        const float ratio = std::min(1.0f, std::max(0.0f,
+                                            static_cast<float>(cache_age) / static_cast<float>(std::max(1, mResidualCache.stride))));
+                        cv::Mat scaled = DynamicObjectCleaner::ScaleFlow(mResidualCache.flowPrevToCurr, ratio);
+                        cv::Mat warped = DynamicObjectCleaner::PropagateMaskWithFlowPublic(mResidualCache.motionMask,
+                                                                                           scaled,
+                                                                                           mImGray.size());
+                        if (!warped.empty())
+                        {
+                            mReusedMotionMask = warped;
+                            reuse_mode = "warp";
+                        }
+                        else
+                        {
+                            mReusedMotionMask = mResidualCache.motionMask;
+                            reuse_mode = "direct";
+                        }
+                    }
+                    else
+                    {
+                        mReusedMotionMask = mResidualCache.motionMask;
+                        reuse_mode = "direct";
+                    }
+
+                    if (valid_ok)
+                        mReusedValidMask = mResidualCache.validMask;
+                    else
+                        mReusedValidMask.release();
+
+                    mCurrFlowPrevToCurr = mResidualCache.flowPrevToCurr;
+                    mCurrResidual = mResidualCache.residual;
+                    mCurrResidualValidMask = mResidualCache.validMask;
+                    mCurrResidualMotionMask = mResidualCache.motionMask;
+                    mCurrResidualThr = mResidualCache.thr;
+                    mCurrResidualFrameId = mResidualCache.frame_id; // keep origin id for residual-based pruning
+                }
+                else
+                {
+                    mReusedMotionMask.release();
+                    mReusedValidMask.release();
+                }
             }
             else
             {
-                // Original: Single-shot residual computation
-                okResidual = mDynamicObjectCleaner.ComputeFlowAndResidualRGBD(
-                    mLastImGray,
-                    mPrevDepthMeters,
-                    TcwPrev,
-                    mImGray,
-                    TcwCurr,
-                    mCurrentFrame.mK_,
-                    flowPrevToCurr,
-                    residual,
-                    validMask,
-                    motionMask,
-                    thr);
+                mReusedMotionMask.release();
+                mReusedValidMask.release();
             }
 
-            if (ydm_pipe_profile)
+            if (ydm_debug_sched)
             {
-                const auto t1 = std::chrono::steady_clock::now();
-                ms_residual = ms_since(t, t1);
-                t = t1;
+                std::cout << "[YDM][SCHED] F=" << std::setw(6) << t_id
+                          << " yolo=run"
+                          << " residual=" << (needResidual ? (okResidual ? "run" : "fail") : "skip")
+                          << " stride=" << residual_stride
+                          << " prev_id=" << (okResidual ? used_prev_id : (mResidualCache.valid ? mResidualCache.prev_id : 0))
+                          << " cache_age=" << cache_age
+                          << " reuse=" << reuse_mode
+                          << std::endl;
             }
 
-            if (okResidual)
+            if (okResidual || (!mReusedMotionMask.empty()))
             {
-                // ✅ Phase 1 Complete: Pure optical flow motionMask obtained (no YOLO influence)
-                //    - motionMask is computed from MAD threshold on residual
-                //    - staticPriorMask only used valid depth, avoiding YOLO pollution
-                //    - This ensures static/slow-moving people can be detected by flow alone
-                mCurrFlowPrevToCurr = flowPrevToCurr;
-                mCurrResidual = residual;
-                mCurrResidualValidMask = validMask;
-                mCurrResidualMotionMask = motionMask;
-                mCurrResidualThr = thr;
-                mCurrResidualFrameId = mCurrentFrame.mnId;
-
-                // ✅ Phase 2: Fusion with YOLO instance segmentation
-                //    - CleanRGBDFromPrecomputed fuses pure flow motionMask with YOLO semantic info
-                //    - Non-rigid classes (person) always marked dynamic regardless of flow
-                //    - Rigid instances marked dynamic if overlap ratio > threshold
-                //    - Final refinedMask = nonRigidMask | dynamicRigidMask
-                if (!mCurrInstanceIdMask.empty() && mCurrInstanceIdMask.type() == CV_32SC1)
-                {
-                    std::vector<bool> outFlags;
-                    cv::Mat refinedMask;
-                    cv::Mat dynamicRigidMask;
-                    const bool ok = mDynamicObjectCleaner.CleanRGBDFromPrecomputed(
-                        mCurrResidual,
-                        mCurrResidualValidMask,
-                        mCurrResidualMotionMask,
-                        mCurrResidualThr,
-                        mCurrInstanceIdMask,
-                        mCurrInstanceClassNames,
-                        mPrevDynamicRigidMask,
-                        mCurrFlowPrevToCurr,
-                        mCurrentFrame.mvKeysUn,
-                        outFlags,
-                        refinedMask,
-                        dynamicRigidMask);
-
-                    if (ydm_pipe_profile)
-                    {
-                        const auto t1 = std::chrono::steady_clock::now();
-                        ms_cleaner = ms_since(t, t1);
-                        t = t1;
-                    }
-
-                    if (ok && !outFlags.empty())
-                    {
-                        // Mark outliers early so matching utilities will skip them
-                        const size_t n = std::min(outFlags.size(), mCurrentFrame.mvbOutlier.size());
-                        for (size_t i = 0; i < n; ++i)
-                            if (outFlags[i])
-                                mCurrentFrame.mvbOutlier[i] = true;
-
-                        mCurrentFrame.mvDynamicMask.clear();
-                        mCurrentFrame.mvDynamicMask.push_back(refinedMask);
-
-                        mCurrDynamicRigidMask = dynamicRigidMask.clone();
-                    }
-                }
-
-                // Apply additional depth+box logic using the same residual cache (no extra FlowNet).
                 VerifyAndPruneFeatures();
-
                 if (ydm_pipe_profile)
                 {
                     const auto t1 = std::chrono::steady_clock::now();
@@ -4404,6 +4588,19 @@ namespace ORB_SLAM3
                     if (nGood >= 50)
                     {
                         bMatch = true;
+                        // ✅ FIX C: Reset refined temporal state on successful relocalization
+                        // Camera pose has jumped discontinuously - history is invalid
+                        mDynamicObjectCleaner.ResetRefinedTemporal();
+                        mResidualCache = ResidualCache();
+                        mResidualFrameHistory.clear();
+                        mReusedMotionMask.release();
+                        mReusedValidMask.release();
+                        mCurrFlowPrevToCurr.release();
+                        mCurrResidual.release();
+                        mCurrResidualValidMask.release();
+                        mCurrResidualMotionMask.release();
+                        mCurrResidualThr = 0.0f;
+                        mCurrResidualFrameId = 0;
                         break;
                     }
                 }
@@ -4425,6 +4622,19 @@ namespace ORB_SLAM3
     void Tracking::Reset(bool bLocMap)
     {
         Verbose::PrintMess("System Reseting", Verbose::VERBOSITY_NORMAL);
+
+        // ✅ FIX C: Reset refined temporal state on system reset
+        mDynamicObjectCleaner.ResetRefinedTemporal();
+        mResidualCache = ResidualCache();
+        mResidualFrameHistory.clear();
+        mReusedMotionMask.release();
+        mReusedValidMask.release();
+        mCurrFlowPrevToCurr.release();
+        mCurrResidual.release();
+        mCurrResidualValidMask.release();
+        mCurrResidualMotionMask.release();
+        mCurrResidualThr = 0.0f;
+        mCurrResidualFrameId = 0;
 
         if (mpViewer)
         {
@@ -4485,6 +4695,16 @@ namespace ORB_SLAM3
     void Tracking::ResetActiveMap(bool bLocMap)
     {
         Verbose::PrintMess("Active map Reseting", Verbose::VERBOSITY_NORMAL);
+        mResidualCache = ResidualCache();
+        mResidualFrameHistory.clear();
+        mReusedMotionMask.release();
+        mReusedValidMask.release();
+        mCurrFlowPrevToCurr.release();
+        mCurrResidual.release();
+        mCurrResidualValidMask.release();
+        mCurrResidualMotionMask.release();
+        mCurrResidualThr = 0.0f;
+        mCurrResidualFrameId = 0;
         if (mpViewer)
         {
             mpViewer->RequestStop();
@@ -4949,10 +5169,18 @@ void Tracking::VerifyAndPruneFeatures() {
     // 该函数默认复用 TrackWithMotionModel() 中缓存的 residual（FlowNet + ego compensation）。
     if(mImDepth.empty() || mpORBextractorLeft->mvDynamicArea.empty())
         return;
-    const bool has_residual_cache = (!mCurrResidual.empty() && !mCurrResidualValidMask.empty() &&
-                                    mCurrResidual.type() == CV_32FC1 && mCurrResidualValidMask.type() == CV_8UC1 &&
-                                    mCurrResidual.size() == mImGray.size() &&
-                                    mCurrResidualFrameId == mCurrentFrame.mnId);
+    const bool use_reused_motion = (std::getenv("YDM_VERIFY_USE_REUSED_MOTION") == nullptr ||
+                                    std::string(std::getenv("YDM_VERIFY_USE_REUSED_MOTION")) != "0");
+    const bool has_residual_cache = (!mCurrResidual.empty() &&
+                                     mCurrResidual.type() == CV_32FC1 &&
+                                     mCurrResidual.size() == mImGray.size());
+    const bool has_residual_value = (!mCurrResidual.empty() && !mCurrResidualValidMask.empty() &&
+                                     mCurrResidual.type() == CV_32FC1 && mCurrResidualValidMask.type() == CV_8UC1 &&
+                                     mCurrResidual.size() == mImGray.size() &&
+                                     mCurrResidualFrameId == mCurrentFrame.mnId);
+
+    const cv::Mat motionMaskUsed = (use_reused_motion && !mReusedMotionMask.empty()) ? mReusedMotionMask : mCurrResidualMotionMask;
+    const cv::Mat validMaskUsed = (use_reused_motion && !mReusedValidMask.empty()) ? mReusedValidMask : mCurrResidualValidMask;
 
     // 重要：mImDepth 在 GrabImageRGBD() 里保存的是原始深度图（常见为 CV_16U），
     // 这里的深度修正按 CV_32F(米) 读取深度并做阈值切割。
@@ -4983,16 +5211,48 @@ void Tracking::VerifyAndPruneFeatures() {
     ydm_t = ydm_t_yolo_union;
 
     // Step A: 用“深度修正后的 YOLO mask”与 refined motion mask 做重叠判定
-    // 规则：每个 YOLO 框内的 mask 与 motion mask 重叠比例 > 0.60，才认为该框为动态并保留。
-    const bool has_motion_mask = has_residual_cache && !mCurrResidualMotionMask.empty() &&
-                                 mCurrResidualMotionMask.type() == CV_8UC1 &&
-                                 mCurrResidualMotionMask.size() == depth_for_mask.size();
-    const bool bCheckMotion = has_residual_cache;
+    // 规则：每个 YOLO 框内的 mask 与 motion mask 重叠比例 > overlap_th，才认为该框为动态并保留。
+    const bool has_motion_mask = (!motionMaskUsed.empty() &&
+                                  motionMaskUsed.type() == CV_8UC1 &&
+                                  motionMaskUsed.size() == depth_for_mask.size());
+    const bool bCheckMotion = has_motion_mask;
 
-    const float kOverlapRatioTh = 0.60f;
+    float kOverlapRatioTh = 0.60f;
+    if (const char* env = std::getenv("YDM_OVERLAP_DYNAMIC_TH"))
+    {
+        try { kOverlapRatioTh = std::stof(std::string(env)); } catch (...) { kOverlapRatioTh = 0.60f; }
+        if (!(kOverlapRatioTh >= 0.0f && kOverlapRatioTh <= 1.0f))
+            kOverlapRatioTh = 0.60f;
+    }
     const float kDepthMin = 0.1f;
     const float kDepthMax = 15.0f;
-    const float kDepthTolerance = 0.5f;
+    // Gradient gating to suppress low-texture (white wall) pollution
+    int grad_th = 10;
+    if (const char* env = std::getenv("YDM_VERIFY_GRAD_TH"))
+    {
+        try { grad_th = std::stoi(std::string(env)); } catch (...) { grad_th = 10; }
+        if (grad_th < 1) grad_th = 1;
+    }
+    else if (const char* env2 = std::getenv("YDM_BG_GRAD_TH"))
+    {
+        try { grad_th = std::stoi(std::string(env2)); } catch (...) { grad_th = 10; }
+        if (grad_th < 1) grad_th = 1;
+    }
+
+    cv::Mat gradMask;
+    {
+        cv::Mat gx16, gy16, ax, ay, grad;
+        cv::Sobel(mImGray, gx16, CV_16S, 1, 0, 3);
+        cv::Sobel(mImGray, gy16, CV_16S, 0, 1, 3);
+        cv::convertScaleAbs(gx16, ax);
+        cv::convertScaleAbs(gy16, ay);
+        grad = ax + ay;
+        cv::threshold(grad, gradMask, grad_th, 255, cv::THRESH_BINARY);
+        if (gradMask.type() != CV_8UC1)
+            gradMask.convertTo(gradMask, CV_8UC1);
+        if (gradMask.size() != depth_for_mask.size())
+            cv::resize(gradMask, gradMask, depth_for_mask.size(), 0, 0, cv::INTER_NEAREST);
+    }
 
     cv::Mat refined_mask = cv::Mat::zeros(depth_for_mask.size(), CV_8UC1);
     if (has_motion_mask && !yolo_mask.empty())
@@ -5031,6 +5291,8 @@ void Tracking::VerifyAndPruneFeatures() {
             std::nth_element(depths.begin(), depths.begin() + n, depths.end());
             const float median_d = depths[n];
 
+            const float kDepthTolerance = std::max(0.15f, 0.10f * median_d);
+
             cv::Mat depth_refined_roi = cv::Mat::zeros(safe.size(), CV_8UC1);
             for (int y = 0; y < depth_roi.rows; ++y)
             {
@@ -5046,18 +5308,33 @@ void Tracking::VerifyAndPruneFeatures() {
                 }
             }
 
-            const int mask_area = cv::countNonZero(depth_refined_roi);
+            cv::Mat depth_refined_roi_clean;
+            cv::bitwise_and(depth_refined_roi, gradMask(safe), depth_refined_roi_clean);
+
+            const int mask_area = cv::countNonZero(depth_refined_roi_clean);
             if (mask_area <= 0)
                 continue;
 
-            cv::Mat motion_roi = mCurrResidualMotionMask(safe);
+            cv::Mat motion_roi = motionMaskUsed(safe);
+            cv::Mat motion_roi_clean;
+            if (!validMaskUsed.empty() && validMaskUsed.size() == motionMaskUsed.size())
+                cv::bitwise_and(motion_roi, validMaskUsed(safe), motion_roi_clean);
+            else
+                motion_roi_clean = motion_roi;
+            cv::bitwise_and(motion_roi_clean, gradMask(safe), motion_roi_clean);
+
             cv::Mat overlap;
-            cv::bitwise_and(depth_refined_roi, motion_roi, overlap);
+            cv::bitwise_and(depth_refined_roi_clean, motion_roi_clean, overlap);
             const float ratio = static_cast<float>(cv::countNonZero(overlap)) / static_cast<float>(mask_area);
             if (ratio > kOverlapRatioTh)
             {
                 cv::Mat dst = refined_mask(safe);
-                cv::bitwise_or(dst, depth_refined_roi, dst);
+                cv::Mat yolo_roi = yolo_mask(safe);
+                if (yolo_roi.type() != CV_8UC1)
+                    yolo_roi.convertTo(yolo_roi, CV_8UC1);
+                cv::Mat yolo_roi_clean;
+                cv::bitwise_and(yolo_roi, gradMask(safe), yolo_roi_clean);
+                cv::bitwise_or(dst, yolo_roi_clean, dst);
             }
         }
     }
@@ -5177,12 +5454,11 @@ void Tracking::VerifyAndPruneFeatures() {
             // - refined_mask 外的点，仅剔除“显著运动”的点
             if (in_mask) {
                 should_prune = true;
-            } else if (bCheckMotion) {
+            } else if (has_residual_value) {
                 if (x >= 0 && y >= 0 && x < mCurrResidual.cols && y < mCurrResidual.rows &&
                     mCurrResidualValidMask.at<uchar>(y, x))
                 {
                     diff = mCurrResidual.at<float>(y, x);
-                    // Mask 外的点，仅剔除“显著运动”的点
                     if (diff > currentGeoThreshold)
                         should_prune = true;
                 }
@@ -5391,6 +5667,57 @@ void Tracking::VerifyAndPruneFeatures() {
                 rawFlowVis = cv::Mat::zeros(targetSize, CV_8UC3);
             }
 
+            // 6) Current frame with keypoints overlay
+            cv::Mat currentFrameVis;
+            if (!mImGray.empty())
+            {
+                // Convert grayscale to BGR
+                cv::Mat gray_resized = mImGray;
+                if (mImGray.size() != targetSize)
+                    cv::resize(mImGray, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                cv::cvtColor(gray_resized, currentFrameVis, cv::COLOR_GRAY2BGR);
+
+                // Draw keypoints
+                const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(mImGray.cols);
+                const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(mImGray.rows);
+                
+                for (size_t i = 0; i < mCurrentFrame.mvKeysUn.size(); ++i)
+                {
+                    const cv::KeyPoint& kp = mCurrentFrame.mvKeysUn[i];
+                    cv::Point2f pt(kp.pt.x * scale_x, kp.pt.y * scale_y);
+                    
+                    // Color code: green=inlier, red=outlier, yellow=new feature
+                    cv::Scalar color;
+                    if (i < mCurrentFrame.mvbOutlier.size() && mCurrentFrame.mvbOutlier[i])
+                    {
+                        color = cv::Scalar(0, 0, 255);  // Red: outlier/dynamic
+                    }
+                    else if (i < mCurrentFrame.mvpMapPoints.size() && mCurrentFrame.mvpMapPoints[i])
+                    {
+                        color = cv::Scalar(0, 255, 0);  // Green: inlier with map point
+                    }
+                    else
+                    {
+                        color = cv::Scalar(0, 255, 255); // Yellow: new feature
+                    }
+                    
+                    cv::circle(currentFrameVis, pt, 2, color, -1);
+                }
+
+                // Add statistics text
+                int total = mCurrentFrame.mvKeysUn.size();
+                int outliers = std::count(mCurrentFrame.mvbOutlier.begin(), mCurrentFrame.mvbOutlier.end(), true);
+                int inliers = total - outliers;
+                std::string stats = cv::format("Frame %d | Inliers: %d/%d", 
+                                               static_cast<int>(mCurrentFrame.mnId), inliers, total);
+                cv::putText(currentFrameVis, stats, cv::Point(10, currentFrameVis.rows - 15),
+                           cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 255, 255), 2);
+            }
+            else
+            {
+                currentFrameVis = cv::Mat::zeros(targetSize, CV_8UC3);
+            }
+
             // Push to Viewer under lock
             {
                 std::unique_lock<std::mutex> lock(mpViewer->mMutexPAFinsh);
@@ -5399,6 +5726,7 @@ void Tracking::VerifyAndPruneFeatures() {
                 mpViewer->mDebugResidual = residualVis.clone();
                 mpViewer->mDebugRefinedMotionMask = refinedMotionVis.clone();
                 mpViewer->mDebugRawFlow = rawFlowVis.clone();
+                mpViewer->mDebugCurrentFrame = currentFrameVis.clone();
                 mpViewer->mnDebugFrameId = static_cast<int>(mCurrentFrame.mnId);
                 mpViewer->mbDebugDataReady = true;
             }

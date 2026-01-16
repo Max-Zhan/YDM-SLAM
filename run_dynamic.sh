@@ -6,6 +6,9 @@ cd "$SCRIPT_DIR"
 
 mkdir -p pcd pcd_dyn
 
+export YDM_YOLO_MODEL_PATH="$SCRIPT_DIR/models/best.onnx"
+export YDM_YOLO_EVERY=1
+
 # FlowNet 配置
 export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
 export YDM_FLOW_NET_KIND=FASTFLOWNET
@@ -20,21 +23,32 @@ export YDM_VIEW_DEBUG_EVERY=1        # 每1帧刷新一次
 export YDM_VIEW_RESIDUAL_MAX=50      # Residual 归一化上限（像素）
 export YDM_VIEW_FLOW_MAX=15          # Flow 归一化上限（像素）
 
+# ✅ YDM Debug 图像保存（可选）
+export YDM_VIEW_DEBUG_SAVE=0         # 0=不保存（默认），1=保存到本地
+export YDM_VIEW_DEBUG_SAVE_PATH="$SCRIPT_DIR/ydm_debug"  # 保存路径
+export YDM_VIEW_DEBUG_SAVE_EVERY=10  # 每N帧保存一次（避免过多文件）
+
 # ✅ 新增：残差计算参数（这些是关键！）
 export YDM_RESIDUAL_ITERATIONS=5   # 迭代次数（默认7，可调 1-20）
-export YDM_RESIDUAL_SIGMA_SCALE=3  # Sigma 倍数（默认2.5，建议 1.5-3.5）
-export YDM_RESIDUAL_MIN_PX=2.5       # 最小阈值（默认1.0px，建议 0.5-2.0）
+
+# ✅ 新增：残差调度与复用
+export YDM_RESIDUAL_STRIDE=3
+export YDM_RESIDUAL_REUSE=1
+export YDM_RESIDUAL_WARP_REUSE=1
+export YDM_RESIDUAL_MAX_REUSE=2
+export YDM_VERIFY_USE_REUSED_MOTION=1
+export YDM_DEBUG_SCHED=1
+
+# ✅ 调试开关：需要时可手动跳过（默认开启优化）
+export YDM_SKIP_POSE_OPT=${YDM_SKIP_POSE_OPT:-0}
+export YDM_SKIP_LBA=${YDM_SKIP_LBA:-0}
 
 # 抑制裂纹/闪烁：丢掉深度边缘像素 + 腐蚀有效深度区域
 export YDM_DEPTH_EDGE_TH=0.20
 export YDM_VALID_ERODE=1
 
-# 形态学：填掉裂纹孔洞/去孤立噪点（可选但建议开）
-export YDM_MOTION_MASK_CLOSE=2
-export YDM_MOTION_MASK_OPEN=1
-
 # ✅ 新增：动态物体检测参数
-export YDM_OVERLAP_DYNAMIC_TH=0.20   # YOLO 实例重叠阈值（范围 0.0-1.0）
+export YDM_OVERLAP_DYNAMIC_TH=0.30   # YOLO 实例重叠阈值（范围 0.0-1.0）
                                       # - 计算公式: ratio = overlap / min(instance_size, motion_size)
                                       # - ratio > 0.70 → 标记为动态
                                       # - 0.5 = 宽松（更多动态物体）
@@ -56,8 +70,8 @@ export YDM_VERBOSE=1                 # 启用通用调试信息
 export YDM_BG_PEEL=1                       # 启用背景剥离模式（0=关闭，1=开启）
 export YDM_BG_PEEL_ITERS=7                 # 迭代次数（DIO-SLAM 论文推荐值）
 export YDM_BG_PEEL_STRIDE=4                # GN/统计采样步长（越大越快但thr更抖）
-export YDM_BG_PEEL_SIGMA_SCALE=2.5         # thr = median + sigma*1.4826*MAD（更大=更"宽容"=背景更纯）
-export YDM_BG_PEEL_MIN_PX=1.5              # thr 最小值（防止某些帧thr过小导致背景乱闪）
+export YDM_BG_PEEL_SIGMA_SCALE=4.5         # thr = median + sigma*1.4826*MAD（更大=更"宽容"=背景更纯）
+export YDM_BG_PEEL_MIN_PX=2.5              # thr 最小值（防止某些帧thr过小导致背景乱闪）
 export YDM_BG_PEEL_HUBER_DELTA=5.0         # Huber鲁棒核（若你用于位姿/权重）
 export YDM_BG_PEEL_MIN_INLIER_RATIO=0.3    # early stop 背景占比下限
 
@@ -66,12 +80,21 @@ export YDM_BG_PEEL_MIN_INLIER_RATIO=0.3    # early stop 背景占比下限
 # 设置 YDM_FLOW_SMOOTH=0 可关闭（调试用）
 export YDM_FLOW_SMOOTH=1
 
-# ✅ 新增：Forward-Backward 光流一致性检查（默认关闭）
-# 计算前向和后向光流，过滤掉不一致的像素（通常是遮挡或运动物体）
-# 优点：更鲁棒的光流，减少误检
-# 缺点：需要推理两次 FlowNet（2x 计算时间）
-# 设置 YDM_FLOW_CONSISTENCY=1 启用
-export YDM_FLOW_CONSISTENCY=0        # 0=关闭（默认），1=开启
+# 时序稳定 - 解决单帧漏检
+export YDM_REF_TEMPORAL=1
+export YDM_REF_ALPHA_ON=0.40    # 检测到时快速吸收
+export YDM_REF_ALPHA_OFF=0.08   # 漏检时慢衰减（关键！）
+export YDM_REF_P_ON=0.60        # 静→动需要高置信度
+export YDM_REF_P_OFF=0.40       # 动→静需要低置信度
+export YDM_REF_TTL=2            # 允许掉2帧不消失
+export YDM_REF_VOTE3=1          # 3帧多数投票
+
+# Flow consistency - 不要抹掉动态证据
+export YDM_FLOW_CONSISTENCY=1
+export YDM_FLOW_CONSISTENCY_MODE=KEEP
+
+export YDM_PIPELINE_PROFILE=1        # 启用Pipeline详细计时
+export YDM_PIPELINE_PROFILE_EVERY=1 
 
 echo "========================================"
 echo "DIO-SLAM FIXED 版本配置"

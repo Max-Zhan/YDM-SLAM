@@ -125,6 +125,101 @@ DynamicObjectCleaner::DynamicObjectCleaner()
                   << " stride=" << mParams.bgPeelStride << " sigma=" << mParams.bgPeelSigmaScale
                   << " minPx=" << mParams.bgPeelMinPx << " huber=" << mParams.bgPeelHuberDelta << std::endl;
     }
+
+    // ========== Refined Mask Temporal Stabilization Parameters ==========
+    mRefDebug = (std::getenv("YDM_DEBUG_DYNAMIC") && std::string(std::getenv("YDM_DEBUG_DYNAMIC")) == "1") ||
+                (std::getenv("YDM_REF_DEBUG") && std::string(std::getenv("YDM_REF_DEBUG")) == "1");
+
+    if (const char* env = std::getenv("YDM_REF_TEMPORAL"))
+    {
+        mEnableRefinedTemporal = (std::string(env) == "1");
+    }
+
+    if (const char* env = std::getenv("YDM_REF_ALPHA_ON"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f && val <= 1.0f)
+                mRefAlphaOn = val;
+        } catch (...) {}
+    }
+
+    if (const char* env = std::getenv("YDM_REF_ALPHA_OFF"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f && val <= 1.0f)
+                mRefAlphaOff = val;
+        } catch (...) {}
+    }
+
+    if (const char* env = std::getenv("YDM_REF_P_ON"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f && val <= 1.0f)
+                mRefPOn = val;
+        } catch (...) {}
+    }
+
+    if (const char* env = std::getenv("YDM_REF_P_OFF"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f && val <= 1.0f)
+                mRefPOff = val;
+        } catch (...) {}
+    }
+
+    if (const char* env = std::getenv("YDM_REF_TTL"))
+    {
+        try {
+            int val = std::stoi(std::string(env));
+            if (val >= 0 && val <= 10)
+                mRefKeepAliveTTL = val;
+        } catch (...) {}
+    }
+
+    if (const char* env = std::getenv("YDM_REF_VOTE3"))
+    {
+        mRefEnableVote = (std::string(env) == "1");
+    }
+
+    if (const char* env = std::getenv("YDM_REF_MORPH"))
+    {
+        mRefEnableMorph = (std::string(env) == "1");
+    }
+
+    if (const char* env = std::getenv("YDM_REF_MORPH_RADIUS"))
+    {
+        try {
+            int val = std::stoi(std::string(env));
+            if (val > 0 && val <= 10)
+                mRefMorphRadius = val;
+        } catch (...) {}
+    }
+
+    // Flow consistency mode: KEEP (default), ZERO (original behavior), INVALID
+    if (const char* env = std::getenv("YDM_FLOW_CONSISTENCY_MODE"))
+    {
+        std::string mode = std::string(env);
+        if (mode == "KEEP" || mode == "ZERO" || mode == "INVALID")
+            mFlowConsistencyMode = mode;
+    }
+
+    if (mEnableRefinedTemporal)
+    {
+        std::cout << "[DynamicObjectCleaner] Refined Temporal Stabilization ENABLED: "
+                  << "alphaOn=" << mRefAlphaOn << " alphaOff=" << mRefAlphaOff
+                  << " pOn=" << mRefPOn << " pOff=" << mRefPOff
+                  << " TTL=" << mRefKeepAliveTTL << " vote3=" << (mRefEnableVote ? "1" : "0")
+                  << " morph=" << (mRefEnableMorph ? "1" : "0") << std::endl;
+    }
+
+    if (std::getenv("YDM_FLOW_CONSISTENCY") && std::string(std::getenv("YDM_FLOW_CONSISTENCY")) == "1")
+    {
+        std::cout << "[DynamicObjectCleaner] Flow Consistency CHECK ENABLED, mode=" << mFlowConsistencyMode << std::endl;
+    }
 }
 
 bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
@@ -174,6 +269,9 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
     const bool enable_consistency = (std::getenv("YDM_FLOW_CONSISTENCY") != nullptr && 
                                      std::string(std::getenv("YDM_FLOW_CONSISTENCY")) == "1");
     
+    // Consistency mask (stored for potential use in validity weighting)
+    cv::Mat consistencyMask;
+    
     if (enable_consistency)
     {
         // Compute backward flow (curr -> prev)
@@ -181,28 +279,35 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
         if (mFlowNet.InferFlow(currGray, prevGray, backwardFlow) && !backwardFlow.empty())
         {
             // Check consistency: forward + backward ≈ 0
-            cv::Mat consistencyMask;
             if (CheckFlowConsistency(outFlowPrevToCurr, backwardFlow, consistencyMask))
             {
-                // Mask out inconsistent flow (likely occlusions or moving objects)
-                #pragma omp parallel for if(rows * cols > 640 * 480)
-                for (int y = 0; y < rows; ++y)
+                // ✅ FIX A: Apply consistency mode instead of always zeroing
+                // mFlowConsistencyMode: "KEEP" (default), "ZERO" (original), "INVALID"
+                if (mFlowConsistencyMode == "ZERO")
                 {
-                    cv::Vec2f *fptr = outFlowPrevToCurr.ptr<cv::Vec2f>(y);
-                    const uchar *cptr = consistencyMask.ptr<uchar>(y);
-                    for (int x = 0; x < cols; ++x)
+                    // Original behavior: zero out inconsistent flow
+                    #pragma omp parallel for if(rows * cols > 640 * 480)
+                    for (int y = 0; y < rows; ++y)
                     {
-                        if (!cptr[x])  // Inconsistent → zero out
-                            fptr[x] = cv::Vec2f(0.0f, 0.0f);
+                        cv::Vec2f *fptr = outFlowPrevToCurr.ptr<cv::Vec2f>(y);
+                        const uchar *cptr = consistencyMask.ptr<uchar>(y);
+                        for (int x = 0; x < cols; ++x)
+                        {
+                            if (!cptr[x])  // Inconsistent → zero out
+                                fptr[x] = cv::Vec2f(0.0f, 0.0f);
+                        }
                     }
                 }
+                // "KEEP": Do NOT modify flow - keep network output for dynamic regions
+                // "INVALID": Will be used to exclude from residual computation (handled separately)
                 
                 if (ydm_debug)
                 {
                     int consistent = cv::countNonZero(consistencyMask);
                     float ratio = 100.0f * consistent / (rows * cols);
                     std::cout << "[YDM][FB_CHECK] Consistency: " << ratio << "% (" 
-                              << consistent << "/" << (rows*cols) << " pixels)" << std::endl;
+                              << consistent << "/" << (rows*cols) << " pixels)"
+                              << " mode=" << mFlowConsistencyMode << std::endl;
                 }
             }
         }
@@ -263,7 +368,7 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
 
     // ✅ FIX 1: Correct SE(3) decomposition using Sophus log/exp (numerically stable)
     const Sophus::SE3f T_rel = inoutTcwCurr * TcwPrev.inverse();
-    const Eigen::Matrix<float, 6, 1> xi_total = T_rel.log();
+    Eigen::Matrix<float, 6, 1> xi_total = T_rel.log();
     if (!xi_total.array().isFinite().all())
         return false;
 
@@ -339,17 +444,25 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
     auto [egoFlow1, cos1] = computeEgoFlowAndCosSim(T_rel);
     auto [egoFlow2, cos2] = computeEgoFlowAndCosSim(T_rel.inverse());
     
-    Sophus::SE3f T_rel_corrected = T_rel;
+    Sophus::SE3f T_rel_used = T_rel;
+    bool pose_inverted = false;
     if (cos2 > cos1)
     {
-        T_rel_corrected = T_rel.inverse();
-        if (ydm_debug)
-            std::cout << "[YDM][BG_PEEL] Auto-corrected pose direction (cosSim: " 
-                      << cos1 << " → " << cos2 << ")" << std::endl;
+        T_rel_used = T_rel.inverse();
+        pose_inverted = true;
     }
-    else if (ydm_debug)
+
+    // Recompute xi_total using the selected direction (MUST use T_rel_used)
+    xi_total = T_rel_used.log();
+    if (!xi_total.array().isFinite().all())
+        return false;
+
+    if (ydm_debug)
     {
-        std::cout << "[YDM][BG_PEEL] Pose direction correct (cosSim: " << cos1 << ")" << std::endl;
+        std::cout << "[YDM][BG_PEEL] Pose dir check: cos1=" << cos1
+                  << " cos2=" << cos2
+                  << " pose_dir=" << (pose_inverted ? "INVERTED" : "NORMAL")
+                  << std::endl;
     }
 
     // Compute initial valid mask with STRICT checks
@@ -366,6 +479,40 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
             if (z > 0.0f && std::isfinite(z))
                 vptr[x] = 255;
         }
+    }
+
+    // Apply forward-backward consistency INVALID mode to validMask
+    if (enable_consistency && !consistencyMask.empty() && mFlowConsistencyMode == "INVALID")
+    {
+        const int preValid = cv::countNonZero(validMask);
+        cv::bitwise_and(validMask, consistencyMask, validMask);
+        const int postValid = cv::countNonZero(validMask);
+        if (ydm_debug && preValid > 0)
+        {
+            const float invalidRatio = static_cast<float>(preValid - postValid) / static_cast<float>(preValid);
+            std::cout << "[YDM][FB_CHECK] invalidRatio=" << invalidRatio << std::endl;
+        }
+    }
+
+    // Low-texture gradient gating (avoid white-wall pollution)
+    int grad_th = 10;
+    if (const char* env = std::getenv("YDM_BG_GRAD_TH"))
+    {
+        try { grad_th = std::stoi(std::string(env)); } catch (...) { grad_th = 10; }
+        if (grad_th < 1) grad_th = 1;
+    }
+
+    cv::Mat gradMask;
+    {
+        cv::Mat gx16, gy16, ax, ay, grad;
+        cv::Sobel(prevGray, gx16, CV_16S, 1, 0, 3);
+        cv::Sobel(prevGray, gy16, CV_16S, 0, 1, 3);
+        cv::convertScaleAbs(gx16, ax);
+        cv::convertScaleAbs(gy16, ay);
+        grad = ax + ay;
+        cv::threshold(grad, gradMask, grad_th, 255, cv::THRESH_BINARY);
+        if (gradMask.type() != CV_8UC1)
+            gradMask.convertTo(gradMask, CV_8UC1);
     }
 
     const int totalValid = cv::countNonZero(validMask);
@@ -464,6 +611,7 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
         {
             const uchar *vptr = validMask.ptr<uchar>(y);
             const uchar *bptr = bgMask.ptr<uchar>(y);
+            const uchar *gptr = gradMask.ptr<uchar>(y);
             cv::Vec2f *fptr = flowRem.ptr<cv::Vec2f>(y);
             const cv::Vec2f *ek_ptr = egoFlow_k.ptr<cv::Vec2f>(y);
             const cv::Vec2f *ekm1_ptr = egoFlow_km1.ptr<cv::Vec2f>(y);
@@ -473,6 +621,13 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
             {
                 if (!vptr[x])
                 {
+                    rptr[x] = 0.0f;
+                    continue;
+                }
+
+                if (!gptr[x])
+                {
+                    // Low-texture pixels: keep as background and avoid polluting residual stats
                     rptr[x] = 0.0f;
                     continue;
                 }
@@ -495,6 +650,55 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
             }
         }
 
+        // Residual bias subtraction (optional)
+        bool bias_sub = true;
+        if (const char* env = std::getenv("YDM_BG_BIAS_SUB"))
+            bias_sub = (std::string(env) != "0");
+
+        float bias = 0.0f;
+        if (bias_sub)
+        {
+            std::vector<float> bias_samples;
+            bias_samples.reserve((rows / stride + 1) * (cols / stride + 1));
+            for (int y = 0; y < rows; y += stride)
+            {
+                const float *rptr = residual.ptr<float>(y);
+                const uchar *vptr = validMask.ptr<uchar>(y);
+                const uchar *bptr = bgMask.ptr<uchar>(y);
+                const uchar *gptr = gradMask.ptr<uchar>(y);
+                for (int x = 0; x < cols; x += stride)
+                {
+                    if (vptr[x] && bptr[x] && gptr[x])
+                    {
+                        const float r = rptr[x];
+                        if (std::isfinite(r))
+                            bias_samples.push_back(r);
+                    }
+                }
+            }
+            if (!bias_samples.empty())
+                bias = Median(bias_samples);
+
+            if (bias > 0.0f)
+            {
+                #pragma omp parallel for if(rows * cols > 640 * 480)
+                for (int y = 0; y < rows; ++y)
+                {
+                    const uchar *vptr = validMask.ptr<uchar>(y);
+                    const uchar *gptr = gradMask.ptr<uchar>(y);
+                    float *rptr = residual.ptr<float>(y);
+                    for (int x = 0; x < cols; ++x)
+                    {
+                        if (!vptr[x] || !gptr[x])
+                            continue;
+                        const float r = rptr[x];
+                        if (std::isfinite(r))
+                            rptr[x] = std::max(0.0f, r - bias);
+                    }
+                }
+            }
+        }
+
         std::vector<float> samples;
         samples.reserve((rows / stride + 1) * (cols / stride + 1));
         for (int y = 0; y < rows; y += stride)
@@ -502,9 +706,10 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
             const float *rptr = residual.ptr<float>(y);
             const uchar *vptr = validMask.ptr<uchar>(y);
             const uchar *bptr = bgMask.ptr<uchar>(y);
+            const uchar *gptr = gradMask.ptr<uchar>(y);
             for (int x = 0; x < cols; x += stride)
             {
-                if (vptr[x] && bptr[x])
+                if (vptr[x] && bptr[x] && gptr[x])
                 {
                     const float r = rptr[x];
                     if (std::isfinite(r))
@@ -532,6 +737,7 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
         {
             const float *rptr = residual.ptr<float>(y);
             const uchar *vptr = validMask.ptr<uchar>(y);
+            const uchar *gptr = gradMask.ptr<uchar>(y);
             uchar *bptr = bgMask.ptr<uchar>(y);
             for (int x = 0; x < cols; ++x)
             {
@@ -540,6 +746,15 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
                     if (bptr[x])
                         diffCount++;
                     bptr[x] = 0;
+                    continue;
+                }
+                if (!gptr[x])
+                {
+                    // Low-texture pixels stay background to prevent false motion
+                    if (!bptr[x])
+                        diffCount++;
+                    bptr[x] = 255;
+                    bgCount++;
                     continue;
                 }
                 if (!bptr[x])
@@ -847,6 +1062,39 @@ cv::Mat DynamicObjectCleaner::PropagateMaskWithFlow(const cv::Mat &prevMask,
     return out;
 }
 
+cv::Mat DynamicObjectCleaner::ScaleFlow(const cv::Mat &flowPrevToCurr, float ratio)
+{
+    if (flowPrevToCurr.empty() || flowPrevToCurr.type() != CV_32FC2)
+        return cv::Mat();
+    if (!std::isfinite(ratio))
+        return cv::Mat();
+
+    cv::Mat out(flowPrevToCurr.size(), CV_32FC2);
+    const int rows = flowPrevToCurr.rows;
+    const int cols = flowPrevToCurr.cols;
+
+#pragma omp parallel for if(rows * cols > 640 * 480)
+    for (int y = 0; y < rows; ++y)
+    {
+        const cv::Vec2f *fptr = flowPrevToCurr.ptr<cv::Vec2f>(y);
+        cv::Vec2f *optr = out.ptr<cv::Vec2f>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            optr[x][0] = fptr[x][0] * ratio;
+            optr[x][1] = fptr[x][1] * ratio;
+        }
+    }
+
+    return out;
+}
+
+cv::Mat DynamicObjectCleaner::PropagateMaskWithFlowPublic(const cv::Mat &prevMask,
+                                                          const cv::Mat &flowPrevToCurr,
+                                                          const cv::Size &size)
+{
+    return PropagateMaskWithFlow(prevMask, flowPrevToCurr, size);
+}
+
 void DynamicObjectCleaner::ComputeEgoFlow(const cv::Mat &prevDepthMeters,
                                          const Sophus::SE3f &TcwPrev,
                                          const Sophus::SE3f &TcwCurr,
@@ -967,27 +1215,45 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
     const bool enable_consistency = (std::getenv("YDM_FLOW_CONSISTENCY") != nullptr && 
                                      std::string(std::getenv("YDM_FLOW_CONSISTENCY")) == "1");
     
+    // Consistency mask (stored for potential use in validity weighting)
+    cv::Mat consistencyMask;
+    
     if (enable_consistency)
     {
         cv::Mat backwardFlow;
         if (mFlowNet.InferFlow(currGray, prevGray, backwardFlow) && !backwardFlow.empty())
         {
-            cv::Mat consistencyMask;
             if (CheckFlowConsistency(outFlowPrevToCurr, backwardFlow, consistencyMask))
             {
                 const int rows = outFlowPrevToCurr.rows;
                 const int cols = outFlowPrevToCurr.cols;
                 
-                #pragma omp parallel for if(rows * cols > 640 * 480)
-                for (int y = 0; y < rows; ++y)
+                // ✅ FIX A: Apply consistency mode instead of always zeroing
+                // mFlowConsistencyMode: "KEEP" (default), "ZERO" (original), "INVALID"
+                if (mFlowConsistencyMode == "ZERO")
                 {
-                    cv::Vec2f *fptr = outFlowPrevToCurr.ptr<cv::Vec2f>(y);
-                    const uchar *cptr = consistencyMask.ptr<uchar>(y);
-                    for (int x = 0; x < cols; ++x)
+                    // Original behavior: zero out inconsistent flow
+                    #pragma omp parallel for if(rows * cols > 640 * 480)
+                    for (int y = 0; y < rows; ++y)
                     {
-                        if (!cptr[x])
-                            fptr[x] = cv::Vec2f(0.0f, 0.0f);
+                        cv::Vec2f *fptr = outFlowPrevToCurr.ptr<cv::Vec2f>(y);
+                        const uchar *cptr = consistencyMask.ptr<uchar>(y);
+                        for (int x = 0; x < cols; ++x)
+                        {
+                            if (!cptr[x])
+                                fptr[x] = cv::Vec2f(0.0f, 0.0f);
+                        }
                     }
+                }
+                // "KEEP": Do NOT modify flow - keep network output for dynamic regions
+                // "INVALID": Will be used to exclude from residual computation (handled below)
+                
+                if (mRefDebug)
+                {
+                    int consistent = cv::countNonZero(consistencyMask);
+                    float ratio = 100.0f * consistent / (rows * cols);
+                    std::cout << "[YDM][FB_CHECK] ComputeFlow Consistency: " << ratio << "% mode=" 
+                              << mFlowConsistencyMode << std::endl;
                 }
             }
         }
@@ -1238,6 +1504,15 @@ bool DynamicObjectCleaner::CleanRGBDFromPrecomputed(const cv::Mat &residual,
                    cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k)));
     }
 
+    // ========== B3: Temporal Stabilization Integration ==========
+    // Apply temporal stabilization to reduce flicker and tolerate single-frame misses
+    if (mEnableRefinedTemporal)
+    {
+        cv::Mat refinedStable;
+        StabilizeRefinedTemporal(outRefinedDynamicMask, validMask, flowPrevToCurr, refinedStable);
+        outRefinedDynamicMask = refinedStable;
+    }
+
     // Mark outliers
     for (size_t i = 0; i < currKeypoints.size(); ++i)
     {
@@ -1359,4 +1634,298 @@ bool DynamicObjectCleaner::CheckFlowConsistency(const cv::Mat &forwardFlow,
     }
     return true;
 }
+
+// ========== Refined Mask Temporal Stabilization ==========
+
+void DynamicObjectCleaner::ResetRefinedTemporal()
+{
+    mPrevRefProb.release();
+    mPrevRefStable.release();
+    mPrevPrevRefStable.release();
+    mPrevFlowPrevToCurr.release();
+    mKeepAliveCount.release();
+    mRefTemporalInit = false;
+
+    if (mRefDebug)
+    {
+        std::cout << "[YDM][REF_TEMPORAL] Reset temporal state" << std::endl;
+    }
+}
+
+void DynamicObjectCleaner::StabilizeRefinedTemporal(
+    const cv::Mat &rawRefinedMask,
+    const cv::Mat &validMask,
+    const cv::Mat &flowPrevToCurr,
+    cv::Mat &outStableMask)
+{
+    // (1) Entry check & degradation
+    if (!mEnableRefinedTemporal)
+    {
+        outStableMask = rawRefinedMask.clone();
+        return;
+    }
+
+    if (rawRefinedMask.empty() || rawRefinedMask.type() != CV_8UC1)
+    {
+        outStableMask = cv::Mat::zeros(rawRefinedMask.size(), CV_8UC1);
+        return;
+    }
+
+    const int rows = rawRefinedMask.rows;
+    const int cols = rawRefinedMask.cols;
+    const cv::Size currSize(cols, rows);
+
+    // Check if flow is valid
+    const bool flowValid = (!flowPrevToCurr.empty() && 
+                            flowPrevToCurr.type() == CV_32FC2 &&
+                            flowPrevToCurr.size() == currSize);
+
+    // Size change detection -> reset
+    if (mRefTemporalInit && !mPrevRefProb.empty() && mPrevRefProb.size() != currSize)
+    {
+        if (mRefDebug)
+            std::cout << "[YDM][REF_TEMPORAL] Size changed, resetting" << std::endl;
+        ResetRefinedTemporal();
+    }
+
+    // If no valid flow
+    if (!flowValid)
+    {
+        if (mRefTemporalInit && !mPrevRefStable.empty() && mPrevRefStable.size() == currSize)
+        {
+            // Use previous stable mask without warp (tolerate 1 frame error)
+            outStableMask = mPrevRefStable.clone();
+            if (mRefDebug)
+                std::cout << "[YDM][REF_TEMPORAL] No flow, using prev stable mask" << std::endl;
+        }
+        else
+        {
+            outStableMask = rawRefinedMask.clone();
+        }
+        return;
+    }
+
+    // (2) Warp previous probability to current frame (coordinate alignment)
+    cv::Mat warpedPrevProb;
+    if (!mPrevRefProb.empty() && mPrevRefProb.size() == currSize)
+    {
+        WarpProbability(mPrevRefProb, flowPrevToCurr, warpedPrevProb);
+    }
+    else
+    {
+        warpedPrevProb = cv::Mat::zeros(currSize, CV_32FC1);
+    }
+
+    // (3) Current observation probability
+    // obsProb = 1.0 if rawRefinedMask > 0 else 0.0
+    cv::Mat obsProb = cv::Mat::zeros(currSize, CV_32FC1);
+    for (int y = 0; y < rows; ++y)
+    {
+        const uchar* mptr = rawRefinedMask.ptr<uchar>(y);
+        float* optr = obsProb.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            optr[x] = (mptr[x] > 0) ? 1.0f : 0.0f;
+        }
+    }
+
+    // (4) Dual-rate EMA (single-frame miss tolerance core)
+    cv::Mat currProb = cv::Mat::zeros(currSize, CV_32FC1);
+    const bool hasValidMask = (!validMask.empty() && 
+                               validMask.type() == CV_8UC1 && 
+                               validMask.size() == currSize);
+
+    #pragma omp parallel for if(rows * cols > 640 * 480)
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* wpPtr = warpedPrevProb.ptr<float>(y);
+        const float* obsPtr = obsProb.ptr<float>(y);
+        const uchar* vptr = hasValidMask ? validMask.ptr<uchar>(y) : nullptr;
+        float* cpPtr = currProb.ptr<float>(y);
+
+        for (int x = 0; x < cols; ++x)
+        {
+            float obs = obsPtr[x];
+            float prevP = wpPtr[x];
+            
+            // Determine alpha: fast absorption when detected, slow decay when missed
+            float alpha;
+            if (vptr && vptr[x] == 0)
+            {
+                // Invalid pixel: don't absorb observation, only inherit history
+                alpha = 0.0f;
+            }
+            else
+            {
+                alpha = (obs > 0.5f) ? mRefAlphaOn : mRefAlphaOff;
+            }
+
+            float prob = (1.0f - alpha) * prevP + alpha * obs;
+            // Clamp to [0, 1]
+            if (prob < 0.0f) prob = 0.0f;
+            if (prob > 1.0f) prob = 1.0f;
+            cpPtr[x] = prob;
+        }
+    }
+
+    // (5) Probability hysteresis (reduce threshold flip-flop)
+    cv::Mat warpedPrevStable;
+    if (!mPrevRefStable.empty() && mPrevRefStable.size() == currSize)
+    {
+        warpedPrevStable = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+    }
+    else
+    {
+        warpedPrevStable = cv::Mat::zeros(currSize, CV_8UC1);
+    }
+
+    cv::Mat emaMask = cv::Mat::zeros(currSize, CV_8UC1);
+    #pragma omp parallel for if(rows * cols > 640 * 480)
+    for (int y = 0; y < rows; ++y)
+    {
+        const float* cpPtr = currProb.ptr<float>(y);
+        const uchar* prevDynPtr = warpedPrevStable.ptr<uchar>(y);
+        uchar* ePtr = emaMask.ptr<uchar>(y);
+
+        for (int x = 0; x < cols; ++x)
+        {
+            float prob = cpPtr[x];
+            bool prevDyn = (prevDynPtr[x] > 0);
+            bool dyn;
+
+            if (!prevDyn)
+            {
+                // Static -> Dynamic: need higher threshold
+                dyn = (prob > mRefPOn);
+            }
+            else
+            {
+                // Dynamic -> Static: need lower threshold to leave
+                dyn = !(prob < mRefPOff);
+            }
+
+            ePtr[x] = dyn ? 255 : 0;
+        }
+    }
+
+    // (6) Vote3 (further reduce flicker + single-frame miss resistance)
+    cv::Mat voteMask = emaMask.clone();
+    if (mRefEnableVote && mRefTemporalInit && 
+        !mPrevRefStable.empty() && !mPrevPrevRefStable.empty() && 
+        !mPrevFlowPrevToCurr.empty() && mPrevFlowPrevToCurr.size() == currSize)
+    {
+        // M0 = current emaMask
+        // M1 = prev stable warped to current
+        cv::Mat M1 = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+        
+        // M2 = prevPrev stable warped to prev, then to current
+        cv::Mat tmp = PropagateMaskWithFlow(mPrevPrevRefStable, mPrevFlowPrevToCurr, currSize);
+        cv::Mat M2 = PropagateMaskWithFlow(tmp, flowPrevToCurr, currSize);
+
+        #pragma omp parallel for if(rows * cols > 640 * 480)
+        for (int y = 0; y < rows; ++y)
+        {
+            const uchar* m0Ptr = emaMask.ptr<uchar>(y);
+            const uchar* m1Ptr = M1.ptr<uchar>(y);
+            const uchar* m2Ptr = M2.ptr<uchar>(y);
+            uchar* vPtr = voteMask.ptr<uchar>(y);
+
+            for (int x = 0; x < cols; ++x)
+            {
+                int count = (m0Ptr[x] > 0 ? 1 : 0) + 
+                            (m1Ptr[x] > 0 ? 1 : 0) + 
+                            (m2Ptr[x] > 0 ? 1 : 0);
+                vPtr[x] = (count >= 2) ? 255 : 0;
+            }
+        }
+    }
+
+    // (7) TTL keep-alive (specialized for "detected last frame, missed this frame")
+    if (mRefKeepAliveTTL > 0)
+    {
+        // Initialize mKeepAliveCount if needed
+        if (mKeepAliveCount.empty() || mKeepAliveCount.size() != currSize)
+        {
+            mKeepAliveCount = cv::Mat::zeros(currSize, CV_8UC1);
+        }
+
+        // Warp previous keep-alive count to current frame
+        cv::Mat warpedKeepAlive = cv::Mat::zeros(currSize, CV_8UC1);
+        if (mRefTemporalInit && !mKeepAliveCount.empty())
+        {
+            warpedKeepAlive = PropagateMaskWithFlow(mKeepAliveCount, flowPrevToCurr, currSize);
+        }
+
+        cv::Mat warpedM1 = warpedPrevStable;  // Already computed above
+
+        int keepAlivePixels = 0;
+        #pragma omp parallel for reduction(+:keepAlivePixels) if(rows * cols > 640 * 480)
+        for (int y = 0; y < rows; ++y)
+        {
+            uchar* vPtr = voteMask.ptr<uchar>(y);
+            uchar* kaPtr = warpedKeepAlive.ptr<uchar>(y);
+            const uchar* prevPtr = warpedM1.ptr<uchar>(y);
+
+            for (int x = 0; x < cols; ++x)
+            {
+                if (vPtr[x] == 255)
+                {
+                    // Currently detected as dynamic -> reset TTL
+                    kaPtr[x] = static_cast<uchar>(mRefKeepAliveTTL);
+                }
+                else if (prevPtr[x] > 0 && kaPtr[x] > 0)
+                {
+                    // Was dynamic in previous frame, still has TTL
+                    kaPtr[x]--;
+                    vPtr[x] = 255;  // Force keep-alive
+                    keepAlivePixels++;
+                }
+                else
+                {
+                    kaPtr[x] = 0;
+                }
+            }
+        }
+
+        // Store updated keep-alive count
+        mKeepAliveCount = warpedKeepAlive.clone();
+
+        if (mRefDebug && keepAlivePixels > 0)
+        {
+            float keepAlivePct = 100.0f * keepAlivePixels / (rows * cols);
+            std::cout << "[YDM][REF_TEMPORAL] TTL keep-alive pixels: " << keepAlivePixels 
+                      << " (" << keepAlivePct << "%)" << std::endl;
+        }
+    }
+
+    // (8) Output
+    outStableMask = voteMask;
+
+    // Optional morphology cleanup
+    if (mRefEnableMorph && mRefMorphRadius > 0)
+    {
+        int k = 2 * mRefMorphRadius + 1;
+        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k));
+        cv::morphologyEx(outStableMask, outStableMask, cv::MORPH_OPEN, kernel);
+        cv::morphologyEx(outStableMask, outStableMask, cv::MORPH_CLOSE, kernel);
+    }
+
+    // (9) Update state for next frame
+    mPrevPrevRefStable = mPrevRefStable.clone();
+    mPrevRefStable = outStableMask.clone();
+    mPrevRefProb = currProb.clone();
+    mPrevFlowPrevToCurr = flowPrevToCurr.clone();
+    mRefTemporalInit = true;
+
+    // Debug output
+    if (mRefDebug)
+    {
+        int rawCount = cv::countNonZero(rawRefinedMask);
+        int stableCount = cv::countNonZero(outStableMask);
+        float rawPct = 100.0f * rawCount / (rows * cols);
+        float stablePct = 100.0f * stableCount / (rows * cols);
+        std::cout << "[YDM][REF_TEMPORAL] raw=" << rawPct << "% stable=" << stablePct << "%" << std::endl;
+    }
+}
+
 } // namespace ORB_SLAM3

@@ -77,6 +77,7 @@ public:
     cv::Mat mDebugResidual;          // FlowNet residual heatmap (BGR, pseudocolor)
     cv::Mat mDebugRefinedMotionMask; // Iteratively refined motion mask (BGR, pseudocolor)
     cv::Mat mDebugRawFlow;           // Raw optical flow magnitude (BGR, pseudocolor)
+    cv::Mat mDebugCurrentFrame;      // Current frame RGB with keypoints overlay (BGR)
     bool mbDebugDataReady = false;
     int mnDebugFrameId = 0;
 

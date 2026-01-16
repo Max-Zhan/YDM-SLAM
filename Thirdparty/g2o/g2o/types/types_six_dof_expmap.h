@@ -41,6 +41,7 @@
 #include "se3quat.h"
 #include "types_sba.h"
 #include <Eigen/Geometry>
+#include <cmath>
 
 namespace g2o {
 namespace types_six_dof_expmap {
@@ -216,9 +217,18 @@ public:
   bool write(std::ostream& os) const;
 
   void computeError()  {
+    if (!_vertices[0]) {
+      _error.setZero();
+      return;
+    }
     const VertexSE3Expmap* v1 = static_cast<const VertexSE3Expmap*>(_vertices[0]);
+    Vector3d Xc = v1->estimate().map(Xw);
+    if (!std::isfinite(Xc[0]) || !std::isfinite(Xc[1]) || !std::isfinite(Xc[2]) || Xc[2] <= 1e-9) {
+      _error.setZero();
+      return;
+    }
     Vector3d obs(_measurement);
-    _error = obs - cam_project(v1->estimate().map(Xw));
+    _error = obs - cam_project(Xc);
   }
 
   bool isDepthPositive() {

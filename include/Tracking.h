@@ -42,6 +42,7 @@
 
 #include <mutex>
 #include <unordered_set>
+#include <deque>
 #include "YoloDetect.h"
 #include "DynamicObjectCleaner.h"
 
@@ -167,6 +168,32 @@ public:
     cv::Mat mCurrResidualMotionMask;
     float mCurrResidualThr = 0.0f;
     long unsigned int mCurrResidualFrameId = 0;
+
+    struct ResidualCache
+    {
+        bool valid = false;
+        long unsigned int frame_id = 0;
+        long unsigned int prev_id = 0;
+        int stride = 3;
+        cv::Mat motionMask;
+        cv::Mat validMask;
+        cv::Mat residual;
+        float thr = 0.0f;
+        cv::Mat flowPrevToCurr; // prev_id -> frame_id long-interval flow
+    };
+
+    struct ResidualFrameState
+    {
+        long unsigned int id = 0;
+        cv::Mat gray;
+        cv::Mat depth;
+        Sophus::SE3f Tcw;
+    };
+
+    std::deque<ResidualFrameState> mResidualFrameHistory;
+    ResidualCache mResidualCache;
+    cv::Mat mReusedMotionMask;
+    cv::Mat mReusedValidMask;
 
     DynamicObjectCleaner mDynamicObjectCleaner;
 

@@ -19,6 +19,9 @@
 
 #include "Optimizer.h"
 
+#include <cstdlib>
+#include <string>
+
 
 #include <complex>
 
@@ -813,6 +816,22 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
 
 int Optimizer::PoseOptimization(Frame *pFrame)
 {
+    const char* ydm_skip_pose_opt = std::getenv("YDM_SKIP_POSE_OPT");
+    if (ydm_skip_pose_opt && std::string(ydm_skip_pose_opt) == "1")
+    {
+        int nInit = 0;
+        const int N = pFrame->N;
+        for (int i = 0; i < N; ++i)
+        {
+            if (pFrame->mvpMapPoints[i])
+            {
+                pFrame->mvbOutlier[i] = false;
+                ++nInit;
+            }
+        }
+        return nInit;
+    }
+
     g2o::SparseOptimizer optimizer;
     g2o::BlockSolver_6_3::LinearSolverType * linearSolver;
 
@@ -1115,6 +1134,16 @@ int Optimizer::PoseOptimization(Frame *pFrame)
 
 void Optimizer::LocalBundleAdjustment(KeyFrame *pKF, bool* pbStopFlag, Map* pMap, int& num_fixedKF, int& num_OptKF, int& num_MPs, int& num_edges)
 {
+    const char* ydm_skip_lba = std::getenv("YDM_SKIP_LBA");
+    if (ydm_skip_lba && std::string(ydm_skip_lba) == "1")
+    {
+        num_fixedKF = 0;
+        num_OptKF = 0;
+        num_MPs = 0;
+        num_edges = 0;
+        return;
+    }
+
     // Local KeyFrames: First Breath Search from Current Keyframe
     list<KeyFrame*> lLocalKeyFrames;
 

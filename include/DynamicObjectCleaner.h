@@ -141,6 +141,25 @@ public:
                               const cv::Mat &backwardFlow,
                               cv::Mat &outConsistencyMask);
 
+    // ========== Refined Mask Temporal Stabilization ==========
+    // Apply temporal stabilization (EMA + hysteresis + Vote3 + TTL) to refined mask
+    // to reduce flicker and tolerate single-frame detection misses.
+    void StabilizeRefinedTemporal(const cv::Mat &rawRefinedMask,
+                                  const cv::Mat &validMask,
+                                  const cv::Mat &flowPrevToCurr,
+                                  cv::Mat &outStableMask);
+
+    // Reset temporal stabilization state (call on lost/relocalization/discontinuity)
+    void ResetRefinedTemporal();
+
+    // Utility: scale dense flow by ratio (for stride-based reuse)
+    static cv::Mat ScaleFlow(const cv::Mat &flowPrevToCurr, float ratio);
+
+    // Utility: propagate binary mask with dense flow (public wrapper)
+    static cv::Mat PropagateMaskWithFlowPublic(const cv::Mat &prevMask,
+                                               const cv::Mat &flowPrevToCurr,
+                                               const cv::Size &size);
+
 private:
     static float Median(std::vector<float> &v);
     static float MedianAbsDev(std::vector<float> &v, float med);
@@ -180,6 +199,31 @@ private:
     cv::Mat mPrevFlow;           // Previous frame's optical flow
     cv::Mat mPrevGray;           // Previous frame's grayscale image
     float mFlowSmoothAlpha = 0.3f;  // Exponential moving average: new_flow = alpha*curr + (1-alpha)*prev
+
+    // ========== Refined Mask Temporal Stabilization State ==========
+    // Switches & parameters (env-controlled)
+    bool  mEnableRefinedTemporal = false;  // YDM_REF_TEMPORAL=1 to enable
+    float mRefAlphaOn  = 0.40f;            // YDM_REF_ALPHA_ON (absorption when detected)
+    float mRefAlphaOff = 0.08f;            // YDM_REF_ALPHA_OFF (decay when missed, must be << On)
+    float mRefPOn  = 0.60f;                // YDM_REF_P_ON (threshold static->dynamic)
+    float mRefPOff = 0.40f;                // YDM_REF_P_OFF (threshold dynamic->static)
+    int   mRefVoteN = 3;                   // Fixed to 3 (can expose YDM_REF_VOTE_N=3/5)
+    int   mRefKeepAliveTTL = 2;            // YDM_REF_TTL=2 (max 2 frames keep-alive)
+    bool  mRefEnableVote = true;           // YDM_REF_VOTE3=1
+    bool  mRefEnableMorph = false;         // Optional morphology cleanup
+    int   mRefMorphRadius = 2;             // Morphology radius if enabled
+
+    // Cross-frame state
+    cv::Mat mPrevRefProb;                  // CV_32FC1, previous frame refined probability (0..1)
+    cv::Mat mPrevRefStable;                // CV_8UC1, previous frame stable refined mask (binary)
+    cv::Mat mPrevPrevRefStable;            // CV_8UC1, frame before previous stable mask (binary)
+    cv::Mat mPrevFlowPrevToCurr;           // CV_32FC2, last successful flow (for two-segment warp)
+    cv::Mat mKeepAliveCount;               // CV_8UC1, per-pixel TTL counter
+    bool    mRefTemporalInit = false;      // Whether temporal state is initialized
+
+    // Flow consistency mode: "KEEP" (default), "ZERO" (original), "INVALID"
+    std::string mFlowConsistencyMode = "KEEP";  // YDM_FLOW_CONSISTENCY_MODE
+    bool mRefDebug = false;                     // YDM_REF_DEBUG or YDM_DEBUG_DYNAMIC
 };
 
 } // namespace ORB_SLAM3

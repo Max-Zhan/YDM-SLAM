@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.2)
 project(ORB_SLAM3)
 
 option(YDM_WITH_ROS "Build native ROS1 publishing (roscpp)" ON)
+option(YDM_ASAN "Enable AddressSanitizer for debug" OFF)
 
 # Set the build type if not specified
 IF(NOT CMAKE_BUILD_TYPE)
@@ -40,6 +41,14 @@ endif()
 
 # Disable warnings
 add_definitions(-w)
+
+if(YDM_ASAN)
+        message(STATUS "YDM_ASAN enabled")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O0 -g -fno-omit-frame-pointer -fsanitize=address")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O0 -g -fno-omit-frame-pointer -fsanitize=address")
+        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=address")
+endif()
 
 # Set the module path
 LIST(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake_modules)

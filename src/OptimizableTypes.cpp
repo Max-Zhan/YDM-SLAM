@@ -18,6 +18,8 @@
 
 #include "OptimizableTypes.h"
 
+#include <cmath>
+
 namespace ORB_SLAM3 {
     bool EdgeSE3ProjectXYZOnlyPose::read(std::istream& is){
         for (int i=0; i<2; i++){
@@ -53,6 +55,11 @@ namespace ORB_SLAM3 {
         double x = xyz_trans[0];
         double y = xyz_trans[1];
         double z = xyz_trans[2];
+
+        if (!pCamera || !std::isfinite(z) || z <= 1e-9 || !std::isfinite(x) || !std::isfinite(y)) {
+            _jacobianOplusXi.setZero();
+            return;
+        }
 
         Eigen::Matrix<double,3,6> SE3deriv;
         SE3deriv << 0.f, z,   -y, 1.f, 0.f, 0.f,
@@ -97,6 +104,12 @@ namespace ORB_SLAM3 {
         double x_w = X_l[0];
         double y_w = X_l[1];
         double z_w = X_l[2];
+
+        if (!pCamera || !std::isfinite(z_w) || z_w <= 1e-9 || !std::isfinite(x_w) || !std::isfinite(y_w) ||
+            !std::isfinite(X_r[2]) || X_r[2] <= 1e-9) {
+            _jacobianOplusXi.setZero();
+            return;
+        }
 
         Eigen::Matrix<double,3,6> SE3deriv;
         SE3deriv << 0.f, z_w,   -y_w, 1.f, 0.f, 0.f,
@@ -146,6 +159,12 @@ namespace ORB_SLAM3 {
         double x = xyz_trans[0];
         double y = xyz_trans[1];
         double z = xyz_trans[2];
+
+        if (!pCamera || !std::isfinite(z) || z <= 1e-9 || !std::isfinite(x) || !std::isfinite(y)) {
+            _jacobianOplusXi.setZero();
+            _jacobianOplusXj.setZero();
+            return;
+        }
 
         auto projectJac = -pCamera->projectJac(xyz_trans);
 
@@ -197,6 +216,13 @@ namespace ORB_SLAM3 {
         Eigen::Vector3d X_w = vi->estimate();
         Eigen::Vector3d X_l = T_lw.map(X_w);
         Eigen::Vector3d X_r = mTrl.map(T_lw.map(X_w));
+
+        if (!pCamera || !std::isfinite(X_l[2]) || X_l[2] <= 1e-9 || !std::isfinite(X_l[0]) || !std::isfinite(X_l[1]) ||
+            !std::isfinite(X_r[2]) || X_r[2] <= 1e-9) {
+            _jacobianOplusXi.setZero();
+            _jacobianOplusXj.setZero();
+            return;
+        }
 
         _jacobianOplusXi =  -pCamera->projectJac(X_r) * T_rw.rotation().toRotationMatrix();
 

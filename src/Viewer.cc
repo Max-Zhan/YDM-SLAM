@@ -382,21 +382,58 @@ void Viewer::Run()
         {
             static bool ydm_view_debug_checked = false;
             static bool ydm_view_debug_enabled = false;
+            static bool ydm_view_debug_save = false;
+            static std::string ydm_view_debug_save_path = "ydm_debug";
+            static int ydm_view_debug_save_every = 1;
+            
             if (!ydm_view_debug_checked)
             {
                 ydm_view_debug_checked = true;
                 ydm_view_debug_enabled = (std::getenv("YDM_VIEW_DEBUG") && std::string(std::getenv("YDM_VIEW_DEBUG")) == "1");
+                
+                // Check if saving is enabled
+                if (const char* env = std::getenv("YDM_VIEW_DEBUG_SAVE"))
+                {
+                    ydm_view_debug_save = (std::string(env) == "1");
+                }
+                
+                // Get save path
+                if (const char* env = std::getenv("YDM_VIEW_DEBUG_SAVE_PATH"))
+                {
+                    ydm_view_debug_save_path = std::string(env);
+                }
+                
+                // Get save interval
+                if (const char* env = std::getenv("YDM_VIEW_DEBUG_SAVE_EVERY"))
+                {
+                    try {
+                        ydm_view_debug_save_every = std::max(1, std::stoi(std::string(env)));
+                    } catch (...) {
+                        ydm_view_debug_save_every = 1;
+                    }
+                }
+                
                 if (ydm_view_debug_enabled)
                 {
-                    cv::namedWindow("YDM Debug: Five-Panel View", cv::WINDOW_NORMAL);
-                    std::cout << "[YDM_VIEW_DEBUG] Enabled: showing five-panel debug window (Raw YOLO / Refined / Residual / Motion Mask / Raw Flow)" << std::endl;
+                    cv::namedWindow("YDM Debug: Six-Panel View", cv::WINDOW_NORMAL);
+                    std::cout << "[YDM_VIEW_DEBUG] Enabled: showing six-panel debug window (Raw YOLO / Refined / Residual / Motion Mask / Raw Flow / Current Frame)" << std::endl;
+                    
+                    if (ydm_view_debug_save)
+                    {
+                        // Create save directory
+                        std::string mkdir_cmd = "mkdir -p " + ydm_view_debug_save_path;
+                        system(mkdir_cmd.c_str());
+                        std::cout << "[YDM_VIEW_DEBUG] Saving enabled: path=" << ydm_view_debug_save_path 
+                                  << " every=" << ydm_view_debug_save_every << " frames" << std::endl;
+                    }
                 }
             }
 
             if (ydm_view_debug_enabled)
             {
-                cv::Mat rawYolo, refined, residual, refinedMotion, rawFlow;
+                cv::Mat rawYolo, refined, residual, refinedMotion, rawFlow, currentFrame;
                 bool ready = false;
+                int frameId = 0;
                 {
                     std::unique_lock<std::mutex> lock(mMutexPAFinsh);
                     if (mbDebugDataReady)
@@ -406,12 +443,14 @@ void Viewer::Run()
                         if (!mDebugResidual.empty()) residual = mDebugResidual.clone();
                         if (!mDebugRefinedMotionMask.empty()) refinedMotion = mDebugRefinedMotionMask.clone();
                         if (!mDebugRawFlow.empty()) rawFlow = mDebugRawFlow.clone();
+                        if (!mDebugCurrentFrame.empty()) currentFrame = mDebugCurrentFrame.clone();
+                        frameId = mnDebugFrameId;
                         ready = true;
                     }
                 }
                 if (ready && !rawYolo.empty())
                 {
-                    // Create a 2x3 grid layout (5 panels + 1 blank)
+                    // Create a 2x3 grid layout (6 panels)
                     int h = rawYolo.rows;
                     int w = rawYolo.cols;
 
@@ -421,7 +460,7 @@ void Viewer::Run()
                     cv::Mat p3 = residual.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : residual.clone();
                     cv::Mat p4 = refinedMotion.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : refinedMotion.clone();
                     cv::Mat p5 = rawFlow.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : rawFlow.clone();
-                    cv::Mat p6 = cv::Mat::zeros(h, w, CV_8UC3);  // Blank panel
+                    cv::Mat p6 = currentFrame.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : currentFrame.clone();
 
                     if (p2.size() != p1.size()) cv::resize(p2, p2, p1.size());
                     if (p3.size() != p1.size()) cv::resize(p3, p3, p1.size());
@@ -439,6 +478,8 @@ void Viewer::Run()
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
                     cv::putText(p5, "Raw Flow (Magnitude)", cv::Point(10, 30), 
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
+                    cv::putText(p6, "Current Frame + Keypoints", cv::Point(10, 30), 
+                               cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
 
                     // Concatenate into 2x3 grid: [p1, p2, p3]
                     //                            [p4, p5, p6]
@@ -451,7 +492,16 @@ void Viewer::Run()
                     cv::Mat panel;
                     cv::vconcat(row1, row2, panel);
 
-                    cv::imshow("YDM Debug: Five-Panel View", panel);
+                    cv::imshow("YDM Debug: Six-Panel View", panel);
+                    
+                    // Save to disk if enabled
+                    if (ydm_view_debug_save && (frameId % ydm_view_debug_save_every == 0))
+                    {
+                        char filename[512];
+                        snprintf(filename, sizeof(filename), "%s/ydm_debug_%06d.png", 
+                                ydm_view_debug_save_path.c_str(), frameId);
+                        cv::imwrite(filename, panel);
+                    }
                 }
             }
         }

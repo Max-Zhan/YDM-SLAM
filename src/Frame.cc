@@ -998,8 +998,11 @@ void Frame::ComputeStereoFromRGBD(const cv::Mat &imDepth)
         const cv::KeyPoint &kp = mvKeys[i];
         const cv::KeyPoint &kpU = mvKeysUn[i];
 
-        const float &v = kp.pt.y;
-        const float &u = kp.pt.x;
+        const int v = cvRound(kp.pt.y);
+        const int u = cvRound(kp.pt.x);
+
+        if (u < 0 || u >= imDepth.cols || v < 0 || v >= imDepth.rows)
+            continue;
 
         const float d = imDepth.at<float>(v,u);
 

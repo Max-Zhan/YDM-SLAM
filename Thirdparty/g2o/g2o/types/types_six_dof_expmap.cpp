@@ -378,6 +378,10 @@ void EdgeStereoSE3ProjectXYZOnlyPose::linearizeOplus() {
 
   double x = xyz_trans[0];
   double y = xyz_trans[1];
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(xyz_trans[2]) || xyz_trans[2] <= 1e-9) {
+    _jacobianOplusXi.setZero();
+    return;
+  }
   double invz = 1.0/xyz_trans[2];
   double invz_2 = invz*invz;
 

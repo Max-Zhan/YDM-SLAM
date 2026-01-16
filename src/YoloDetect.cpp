@@ -20,12 +20,18 @@ YoloDetection::YoloDetection()
 {
     std::cout << "Loading Yolo model..." << std::endl;
 
-    std::string model_path_seg = "models/best.onnx";
+    std::string model_path_seg = "models/yolo11s-seg.onnx";
+    if (const char* env_model = std::getenv("YDM_YOLO_MODEL_PATH"))
+    {
+        if (std::string(env_model).size() > 0)
+            model_path_seg = std::string(env_model);
+    }
 
 	// loading model
     if (!gYoloSegModel)
         gYoloSegModel = new Yolov8SegOnnx();
 
+    std::cout << "Using YOLO model: " << model_path_seg << std::endl;
     if (gYoloSegModel->ReadModel(model_path_seg, true)) {
 		std:: cout << "read net ok!" << endl;
 	}

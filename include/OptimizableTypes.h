@@ -24,6 +24,8 @@
 #include <Thirdparty/g2o/g2o/types/sim3.h>
 
 #include <Eigen/Geometry>
+
+#include <cmath>
 #include <include/CameraModels/GeometricCamera.h>
 
 
@@ -40,8 +42,17 @@ public:
 
     void computeError()  {
         const g2o::VertexSE3Expmap* v1 = static_cast<const g2o::VertexSE3Expmap*>(_vertices[0]);
+        if (!pCamera) {
+            _error.setZero();
+            return;
+        }
+        Eigen::Vector3d Xc = v1->estimate().map(Xw);
+        if (!std::isfinite(Xc[0]) || !std::isfinite(Xc[1]) || !std::isfinite(Xc[2]) || Xc[2] <= 1e-9) {
+            _error.setZero();
+            return;
+        }
         Eigen::Vector2d obs(_measurement);
-        _error = obs-pCamera->project(v1->estimate().map(Xw));
+        _error = obs - pCamera->project(Xc);
     }
 
     bool isDepthPositive() {
@@ -68,8 +79,17 @@ public:
 
     void computeError()  {
         const g2o::VertexSE3Expmap* v1 = static_cast<const g2o::VertexSE3Expmap*>(_vertices[0]);
+        if (!pCamera) {
+            _error.setZero();
+            return;
+        }
+        Eigen::Vector3d Xc = (mTrl * v1->estimate()).map(Xw);
+        if (!std::isfinite(Xc[0]) || !std::isfinite(Xc[1]) || !std::isfinite(Xc[2]) || Xc[2] <= 1e-9) {
+            _error.setZero();
+            return;
+        }
         Eigen::Vector2d obs(_measurement);
-        _error = obs-pCamera->project((mTrl * v1->estimate()).map(Xw));
+        _error = obs - pCamera->project(Xc);
     }
 
     bool isDepthPositive() {
@@ -99,8 +119,17 @@ public:
     void computeError()  {
         const g2o::VertexSE3Expmap* v1 = static_cast<const g2o::VertexSE3Expmap*>(_vertices[1]);
         const g2o::VertexSBAPointXYZ* v2 = static_cast<const g2o::VertexSBAPointXYZ*>(_vertices[0]);
+        if (!pCamera) {
+            _error.setZero();
+            return;
+        }
+        Eigen::Vector3d Xc = v1->estimate().map(v2->estimate());
+        if (!std::isfinite(Xc[0]) || !std::isfinite(Xc[1]) || !std::isfinite(Xc[2]) || Xc[2] <= 1e-9) {
+            _error.setZero();
+            return;
+        }
         Eigen::Vector2d obs(_measurement);
-        _error = obs-pCamera->project(v1->estimate().map(v2->estimate()));
+        _error = obs - pCamera->project(Xc);
     }
 
     bool isDepthPositive() {
@@ -127,8 +156,17 @@ public:
     void computeError()  {
         const g2o::VertexSE3Expmap* v1 = static_cast<const g2o::VertexSE3Expmap*>(_vertices[1]);
         const g2o::VertexSBAPointXYZ* v2 = static_cast<const g2o::VertexSBAPointXYZ*>(_vertices[0]);
+        if (!pCamera) {
+            _error.setZero();
+            return;
+        }
+        Eigen::Vector3d Xc = (mTrl * v1->estimate()).map(v2->estimate());
+        if (!std::isfinite(Xc[0]) || !std::isfinite(Xc[1]) || !std::isfinite(Xc[2]) || Xc[2] <= 1e-9) {
+            _error.setZero();
+            return;
+        }
         Eigen::Vector2d obs(_measurement);
-        _error = obs-pCamera->project((mTrl * v1->estimate()).map(v2->estimate()));
+        _error = obs - pCamera->project(Xc);
     }
 
     bool isDepthPositive() {
