@@ -34,6 +34,13 @@
 
 #include <mutex>
 
+// Avoid OpenCV cvflann macro leaking into PCL/flann headers
+#ifdef FLANN_NAMESPACE
+#undef FLANN_NAMESPACE
+#endif
+#define FLANN_NAMESPACE flann
+#include <flann/defines.h>
+
 // Point Cloud Library
 #include <pcl/point_types.h>
 #include <pcl/point_cloud.h>

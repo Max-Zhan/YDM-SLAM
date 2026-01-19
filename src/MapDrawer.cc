@@ -144,7 +144,17 @@ void MapDrawer::DrawMapPoints()
     set<MapPoint*> spRefMPs(vpRefMPs.begin(), vpRefMPs.end());
 
     if(vpMPs.empty())
+    {
+        static int empty_count = 0;
+        if(empty_count++ % 100 == 0)
+            std::cout << "[YDM] MapDrawer: No map points to draw (count=" << empty_count << ")" << std::endl;
         return;
+    }
+
+    static int draw_count = 0;
+    if(draw_count++ % 100 == 0)
+        std::cout << "[YDM] MapDrawer: Drawing " << vpMPs.size() << " total points, " 
+                  << spRefMPs.size() << " reference points (count=" << draw_count << ")" << std::endl;
 
     glPointSize(mPointSize);
     glBegin(GL_POINTS);

@@ -152,6 +152,8 @@ public:
     // Reset temporal stabilization state (call on lost/relocalization/discontinuity)
     void ResetRefinedTemporal();
 
+    void SetTemporalFlowScale(float scale) { mTemporalFlowScale = scale; }
+
     // Utility: scale dense flow by ratio (for stride-based reuse)
     static cv::Mat ScaleFlow(const cv::Mat &flowPrevToCurr, float ratio);
 
@@ -177,6 +179,8 @@ private:
                                            float minPx,
                                            cv::Mat &outMotionMask,
                                            float &outThr);
+
+
 
     static cv::Mat PropagateMaskWithFlow(const cv::Mat &prevMask,
                                          const cv::Mat &flowPrevToCurr,
@@ -224,6 +228,10 @@ private:
     // Flow consistency mode: "KEEP" (default), "ZERO" (original), "INVALID"
     std::string mFlowConsistencyMode = "KEEP";  // YDM_FLOW_CONSISTENCY_MODE
     bool mRefDebug = false;                     // YDM_REF_DEBUG or YDM_DEBUG_DYNAMIC
+
+    float mFlowConsistencyTh = 1.0f;            // YDM_FLOW_CONSISTENCY_TH (pixels)
+
+    float mTemporalFlowScale = 1.0f;            // Scale flow for temporal stabilization
 };
 
 } // namespace ORB_SLAM3

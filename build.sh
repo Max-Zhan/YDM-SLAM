@@ -72,6 +72,9 @@ build_project() {
 	cmake .. -DCMAKE_BUILD_TYPE=Release ${ROS_FLAG}
 	cmake --build . --target rgbd_tum -- -j4
 	cmake --build . --target flow_infer -- -j4
+	if [[ "$WITH_ROS" == "1" ]]; then
+		cmake --build . --target rgbd_ros -- -j4
+	fi
 }
 
 if [[ "$BUILD_MODE" == "rgbd" ]]; then

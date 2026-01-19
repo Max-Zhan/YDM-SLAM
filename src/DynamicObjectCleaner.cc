@@ -15,6 +15,23 @@ namespace ORB_SLAM3
 
 DynamicObjectCleaner::DynamicObjectCleaner()
 {
+    if (const char* env = std::getenv("YDM_RESIDUAL_SIGMA_SCALE"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f)
+                mParams.residualSigmaScale = val;
+        } catch (...) {}
+    }
+    if (const char* env = std::getenv("YDM_RESIDUAL_MIN_PX"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val >= 0.0f)
+                mParams.residualMinPx = val;
+        } catch (...) {}
+    }
+
     // Read residualIterations from environment variable
     if (const char* env_iters = std::getenv("YDM_RESIDUAL_ITERATIONS"))
     {
@@ -126,6 +143,7 @@ DynamicObjectCleaner::DynamicObjectCleaner()
                   << " minPx=" << mParams.bgPeelMinPx << " huber=" << mParams.bgPeelHuberDelta << std::endl;
     }
 
+
     // ========== Refined Mask Temporal Stabilization Parameters ==========
     mRefDebug = (std::getenv("YDM_DEBUG_DYNAMIC") && std::string(std::getenv("YDM_DEBUG_DYNAMIC")) == "1") ||
                 (std::getenv("YDM_REF_DEBUG") && std::string(std::getenv("YDM_REF_DEBUG")) == "1");
@@ -205,6 +223,15 @@ DynamicObjectCleaner::DynamicObjectCleaner()
         std::string mode = std::string(env);
         if (mode == "KEEP" || mode == "ZERO" || mode == "INVALID")
             mFlowConsistencyMode = mode;
+    }
+
+    if (const char* env = std::getenv("YDM_FLOW_CONSISTENCY_TH"))
+    {
+        try {
+            float val = std::stof(std::string(env));
+            if (std::isfinite(val) && val > 0.0f)
+                mFlowConsistencyTh = val;
+        } catch (...) {}
     }
 
     if (mEnableRefinedTemporal)
@@ -1026,6 +1053,7 @@ void DynamicObjectCleaner::ComputeMotionMaskIterative(
     outMotionMask = moving;
 }
 
+
 cv::Mat DynamicObjectCleaner::PropagateMaskWithFlow(const cv::Mat &prevMask,
                                                    const cv::Mat &flowPrevToCurr,
                                                    const cv::Size &size)
@@ -1593,8 +1621,8 @@ bool DynamicObjectCleaner::CheckFlowConsistency(const cv::Mat &forwardFlow,
     if (forwardFlow.empty() || backwardFlow.empty()) return false;
     
     outConsistencyMask = cv::Mat::zeros(forwardFlow.size(), CV_8UC1);
-    const float defaultTh = 1.0f;  // Default flow consistency threshold (pixels)
-    const float thSq = defaultTh * defaultTh;
+    const float th = (std::isfinite(mFlowConsistencyTh) && mFlowConsistencyTh > 0.0f) ? mFlowConsistencyTh : 1.0f;
+    const float thSq = th * th;
     const int rows = forwardFlow.rows;
     const int cols = forwardFlow.cols;
 
@@ -1680,6 +1708,11 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
                             flowPrevToCurr.type() == CV_32FC2 &&
                             flowPrevToCurr.size() == currSize);
 
+    const float flowScale = (std::isfinite(mTemporalFlowScale) && mTemporalFlowScale > 0.0f)
+                                ? mTemporalFlowScale
+                                : 1.0f;
+    const bool useScaledFlow = (std::abs(flowScale - 1.0f) > 1e-6f);
+
     // Size change detection -> reset
     if (mRefTemporalInit && !mPrevRefProb.empty() && mPrevRefProb.size() != currSize)
     {
@@ -1709,7 +1742,15 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
     cv::Mat warpedPrevProb;
     if (!mPrevRefProb.empty() && mPrevRefProb.size() == currSize)
     {
-        WarpProbability(mPrevRefProb, flowPrevToCurr, warpedPrevProb);
+        if (useScaledFlow)
+        {
+            cv::Mat flowScaled = ScaleFlow(flowPrevToCurr, flowScale);
+            WarpProbability(mPrevRefProb, flowScaled, warpedPrevProb);
+        }
+        else
+        {
+            WarpProbability(mPrevRefProb, flowPrevToCurr, warpedPrevProb);
+        }
     }
     else
     {
@@ -1735,6 +1776,45 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
                                validMask.type() == CV_8UC1 && 
                                validMask.size() == currSize);
 
+    // Momentum: detect fast-moving mask in previous frame
+    bool isFastMoving = false;
+    double avgMotionMag = 0.0;
+    if (flowValid && !mPrevRefStable.empty() && mPrevRefStable.size() == currSize)
+    {
+        double sumMag = 0.0;
+        int count = 0;
+        for (int y = 0; y < rows; ++y)
+        {
+            const uchar* mptr = mPrevRefStable.ptr<uchar>(y);
+            const cv::Vec2f* fptr = flowPrevToCurr.ptr<cv::Vec2f>(y);
+            for (int x = 0; x < cols; ++x)
+            {
+                if (!mptr[x])
+                    continue;
+                const cv::Vec2f v = fptr[x];
+                const float m = std::sqrt(v[0] * v[0] + v[1] * v[1]);
+                if (!std::isfinite(m))
+                    continue;
+                sumMag += static_cast<double>(m * flowScale);
+                count++;
+            }
+        }
+        if (count > 0)
+        {
+            avgMotionMag = sumMag / static_cast<double>(count);
+            if (avgMotionMag > 1.5)
+                isFastMoving = true;
+        }
+    }
+
+    if (mRefDebug)
+    {
+        std::cout << "[YDM][REF_TEMPORAL] flowScale=" << flowScale
+                  << " avgMotionMag=" << avgMotionMag
+                  << " fastMoving=" << (isFastMoving ? "1" : "0")
+                  << std::endl;
+    }
+
     #pragma omp parallel for if(rows * cols > 640 * 480)
     for (int y = 0; y < rows; ++y)
     {
@@ -1757,7 +1837,12 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
             }
             else
             {
-                alpha = (obs > 0.5f) ? mRefAlphaOn : mRefAlphaOff;
+                if (obs > 0.5f)
+                    alpha = mRefAlphaOn;
+                else if (isFastMoving)
+                    alpha = 0.02f;
+                else
+                    alpha = mRefAlphaOff;
             }
 
             float prob = (1.0f - alpha) * prevP + alpha * obs;
@@ -1772,7 +1857,15 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
     cv::Mat warpedPrevStable;
     if (!mPrevRefStable.empty() && mPrevRefStable.size() == currSize)
     {
-        warpedPrevStable = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+        if (useScaledFlow)
+        {
+            cv::Mat flowScaled = ScaleFlow(flowPrevToCurr, flowScale);
+            warpedPrevStable = PropagateMaskWithFlow(mPrevRefStable, flowScaled, currSize);
+        }
+        else
+        {
+            warpedPrevStable = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+        }
     }
     else
     {
@@ -1816,11 +1909,29 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
     {
         // M0 = current emaMask
         // M1 = prev stable warped to current
-        cv::Mat M1 = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+        cv::Mat M1;
+        if (useScaledFlow)
+        {
+            cv::Mat flowScaled = ScaleFlow(flowPrevToCurr, flowScale);
+            M1 = PropagateMaskWithFlow(mPrevRefStable, flowScaled, currSize);
+        }
+        else
+        {
+            M1 = PropagateMaskWithFlow(mPrevRefStable, flowPrevToCurr, currSize);
+        }
         
         // M2 = prevPrev stable warped to prev, then to current
         cv::Mat tmp = PropagateMaskWithFlow(mPrevPrevRefStable, mPrevFlowPrevToCurr, currSize);
-        cv::Mat M2 = PropagateMaskWithFlow(tmp, flowPrevToCurr, currSize);
+        cv::Mat M2;
+        if (useScaledFlow)
+        {
+            cv::Mat flowScaled = ScaleFlow(flowPrevToCurr, flowScale);
+            M2 = PropagateMaskWithFlow(tmp, flowScaled, currSize);
+        }
+        else
+        {
+            M2 = PropagateMaskWithFlow(tmp, flowPrevToCurr, currSize);
+        }
 
         #pragma omp parallel for if(rows * cols > 640 * 480)
         for (int y = 0; y < rows; ++y)
@@ -1853,7 +1964,15 @@ void DynamicObjectCleaner::StabilizeRefinedTemporal(
         cv::Mat warpedKeepAlive = cv::Mat::zeros(currSize, CV_8UC1);
         if (mRefTemporalInit && !mKeepAliveCount.empty())
         {
-            warpedKeepAlive = PropagateMaskWithFlow(mKeepAliveCount, flowPrevToCurr, currSize);
+            if (useScaledFlow)
+            {
+                cv::Mat flowScaled = ScaleFlow(flowPrevToCurr, flowScale);
+                warpedKeepAlive = PropagateMaskWithFlow(mKeepAliveCount, flowScaled, currSize);
+            }
+            else
+            {
+                warpedKeepAlive = PropagateMaskWithFlow(mKeepAliveCount, flowPrevToCurr, currSize);
+            }
         }
 
         cv::Mat warpedM1 = warpedPrevStable;  // Already computed above

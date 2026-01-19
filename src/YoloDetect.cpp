@@ -40,6 +40,30 @@ YoloDetection::YoloDetection()
 		// return -1;
 	}
 
+    // Optional thresholds override
+    float class_th = -1.0f;
+    float nms_th = -1.0f;
+    float mask_th = -1.0f;
+    if (const char* env = std::getenv("YDM_YOLO_CONF_TH"))
+    {
+        try { class_th = std::stof(std::string(env)); } catch (...) { class_th = -1.0f; }
+    }
+    if (const char* env = std::getenv("YDM_YOLO_NMS_TH"))
+    {
+        try { nms_th = std::stof(std::string(env)); } catch (...) { nms_th = -1.0f; }
+    }
+    if (const char* env = std::getenv("YDM_YOLO_MASK_TH"))
+    {
+        try { mask_th = std::stof(std::string(env)); } catch (...) { mask_th = -1.0f; }
+    }
+    if (class_th >= 0.0f || nms_th >= 0.0f || mask_th >= 0.0f)
+    {
+        gYoloSegModel->SetThresholds(class_th, nms_th, mask_th);
+        std::cout << "YOLO thresholds set: class=" << class_th
+                  << " nms=" << nms_th
+                  << " mask=" << mask_th << std::endl;
+    }
+
     mvDynamicNames = {"person", "car", "motorbike", "bus", "train", "truck", "boat", "bird", "cat",
                       "dog", "horse", "sheep", "crow", "bear"};
 

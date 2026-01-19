@@ -379,9 +379,33 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
         exit(-1);
     }
 
+    // [YDM DEBUG] Validate input images
+    std::cout << "[YDM] TrackRGBD called - RGB: " << im.size() << " type=" << im.type() 
+              << " empty=" << im.empty() << ", Depth: " << depthmap.size() 
+              << " type=" << depthmap.type() << " empty=" << depthmap.empty() << std::endl;
+    
+    if(im.empty() || depthmap.empty()) {
+        cerr << "[YDM ERROR] Empty image received in TrackRGBD! Returning identity pose." << endl;
+        return Sophus::SE3f();
+    }
+    
+    if(im.size() != depthmap.size()) {
+        cerr << "[YDM ERROR] RGB and Depth size mismatch: RGB=" << im.size() 
+             << " vs Depth=" << depthmap.size() << endl;
+        return Sophus::SE3f();
+    }
+
     cv::Mat imToFeed = im.clone();
     cv::Mat imDepthToFeed = depthmap.clone();
     if(settings_ && settings_->needToResize()){
+        std::cout << "[YDM] Resizing required. Original size: " << im.size() 
+                  << ", Target size: " << settings_->newImSize() << std::endl;
+        
+        if(im.cols == 0 || im.rows == 0 || depthmap.cols == 0 || depthmap.rows == 0) {
+            cerr << "[YDM ERROR] Zero dimension image before resize!" << endl;
+            return Sophus::SE3f();
+        }
+        
         cv::Mat resizedIm;
         cv::resize(im,resizedIm,settings_->newImSize());
         imToFeed = resizedIm;

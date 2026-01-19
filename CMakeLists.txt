@@ -74,9 +74,28 @@ find_package(realsense2)
 find_package(PCL REQUIRED)
 find_package(OpenMP)
 
+# Avoid pulling OpenCV's internal flann headers via an opencv2/ include dir
+# (can conflict with PCL's flann). Some Pangolin builds export opencv2/ in
+# Pangolin_INCLUDE_DIRS; remove any such entries.
+function(ydm_strip_opencv2_includes var_name)
+        if(${var_name})
+                foreach(_inc ${${var_name}})
+                        if(_inc MATCHES "/opencv2/?$")
+                                list(REMOVE_ITEM ${var_name} "${_inc}")
+                        endif()
+                endforeach()
+                set(${var_name} "${${var_name}}" PARENT_SCOPE)
+        endif()
+endfunction()
+
+ydm_strip_opencv2_includes(Pangolin_INCLUDE_DIRS)
+ydm_strip_opencv2_includes(catkin_INCLUDE_DIRS)
+ydm_strip_opencv2_includes(PCL_INCLUDE_DIRS)
+
 if(YDM_WITH_ROS)
-        find_package(catkin REQUIRED COMPONENTS roscpp tf2_ros geometry_msgs sensor_msgs pcl_ros pcl_conversions)
+        find_package(catkin REQUIRED COMPONENTS roscpp tf2_ros geometry_msgs sensor_msgs pcl_ros pcl_conversions cv_bridge image_transport message_filters)
         add_definitions(-DYDM_WITH_ROS)
+        ydm_strip_opencv2_includes(catkin_INCLUDE_DIRS)
 endif()
 
 # Include directories
@@ -85,6 +104,7 @@ include_directories(
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/include/CameraModels
         ${PROJECT_SOURCE_DIR}/Thirdparty/Sophus
+        ${OpenCV_INCLUDE_DIRS}
         ${EIGEN3_INCLUDE_DIR}
         ${Pangolin_INCLUDE_DIRS}
         ${PCL_INCLUDE_DIRS}
@@ -92,6 +112,18 @@ include_directories(
 
 if(YDM_WITH_ROS)
         include_directories(${catkin_INCLUDE_DIRS})
+endif()
+
+# As a final safeguard, strip any lingering opencv2/ include dirs that may
+# have been injected by dependencies (e.g., PCL or catkin).
+get_directory_property(_ydm_all_includes INCLUDE_DIRECTORIES)
+if(_ydm_all_includes)
+        foreach(_inc ${_ydm_all_includes})
+                if(_inc MATCHES "/opencv2/?$")
+                        list(REMOVE_ITEM _ydm_all_includes "${_inc}")
+                endif()
+        endforeach()
+        set_directory_properties(PROPERTIES INCLUDE_DIRECTORIES "${_ydm_all_includes}")
 endif()
 
 # PCL definitions and library directories
@@ -259,6 +291,16 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/tools)
 add_executable(flow_infer
         tools/flow_infer.cc)
 target_link_libraries(flow_infer ${PROJECT_NAME})
+
+# ------------------------------------------------------------
+# ROS RGB-D input
+# ------------------------------------------------------------
+if(YDM_WITH_ROS)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/ROS)
+    add_executable(rgbd_ros
+            Examples/ROS/rgbd_ros.cc)
+    target_link_libraries(rgbd_ros ${PROJECT_NAME} ${catkin_LIBRARIES})
+endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Stereo)
 
 # Add the stereo_tum_vi example

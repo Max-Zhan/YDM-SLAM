@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
+#include <unordered_map>
 
 #include <cerrno>
 #include <cstring>
@@ -46,6 +47,8 @@
 
 #include <mutex>
 #include <chrono>
+#include <future>
+#include <thread>
 
 using namespace std;
 
@@ -1645,32 +1648,21 @@ namespace ORB_SLAM3
             ydm_pipe_t = t1;
         }
 
-        // Yolo
-        cv::Mat InputImage;
-        InputImage = imRGB.clone();
-        mpDetector->GetImage(InputImage);
-        // Always run YOLO every frame.
-        mpDetector->Detect();
-
+        // Yolo (async)
+        std::future<void> f_yolo;
+        bool yolo_async = false;
+        std::chrono::steady_clock::time_point yolo_t0;
         if (ydm_pipe_profile)
+            yolo_t0 = std::chrono::steady_clock::now();
+        if (mpDetector)
         {
-            const auto t1 = std::chrono::steady_clock::now();
-            ydm_ms_yolo = ydm_pipe_ms_since(ydm_pipe_t, t1);
-            ydm_pipe_t = t1;
-        }
-
-        // Cache instance-level outputs for DIO-SLAM style logic
-        mCurrInstanceIdMask = mpDetector->mInstanceIdMask.empty() ? cv::Mat() : mpDetector->mInstanceIdMask.clone();
-        mCurrInstanceClassNames = mpDetector->mvInstanceClassNames;
-
-        // Persist results beyond this function call (mpDetector outputs are cleared later).
-        mpORBextractorLeft->mvDynamicMask = mpDetector->mvDynamicMask;
-        mpORBextractorLeft->mvDynamicArea = mpDetector->mvDynamicArea;
-        if (mpViewer)
-        {
-            std::unique_lock<std::mutex> lock(mpViewer->mMutexPAFinsh);
-            mpViewer->mmDetectMap = mpDetector->mmDetectMap;
-            mpViewer->mask = mpDetector->mask;
+            cv::Mat yoloInput = imRGB.clone();
+            yolo_async = true;
+            f_yolo = std::async(std::launch::async, [&, yoloInput]() mutable {
+                mpDetector->GetImage(yoloInput);
+                // Always run YOLO every frame.
+                mpDetector->Detect();
+            });
         }
 
         // 灰度转换
@@ -1713,6 +1705,30 @@ namespace ORB_SLAM3
             mCurrentFrame = Frame(mImGray, imDepth, timestamp, mpORBextractorLeft, mpORBVocabulary, mK, mDistCoef, mbf, mThDepth, mpCamera);
         else if (mSensor == System::IMU_RGBD)
             mCurrentFrame = Frame(mImGray, imDepth, timestamp, mpORBextractorLeft, mpORBVocabulary, mK, mDistCoef, mbf, mThDepth, mpCamera, &mLastFrame, *mpImuCalib);
+
+        if (yolo_async)
+        {
+            f_yolo.get();
+            if (ydm_pipe_profile)
+            {
+                const auto t1 = std::chrono::steady_clock::now();
+                ydm_ms_yolo = ydm_pipe_ms_since(yolo_t0, t1);
+            }
+
+            // Cache instance-level outputs for DIO-SLAM style logic
+            mCurrInstanceIdMask = mpDetector->mInstanceIdMask.empty() ? cv::Mat() : mpDetector->mInstanceIdMask.clone();
+            mCurrInstanceClassNames = mpDetector->mvInstanceClassNames;
+
+            // Persist results beyond this function call (mpDetector outputs are cleared later).
+            mpORBextractorLeft->mvDynamicMask = mpDetector->mvDynamicMask;
+            mpORBextractorLeft->mvDynamicArea = mpDetector->mvDynamicArea;
+            if (mpViewer)
+            {
+                std::unique_lock<std::mutex> lock(mpViewer->mMutexPAFinsh);
+                mpViewer->mmDetectMap = mpDetector->mmDetectMap;
+                mpViewer->mask = mpDetector->mask;
+            }
+        }
 
         if (ydm_pipe_profile)
         {
@@ -3495,6 +3511,9 @@ namespace ORB_SLAM3
                     mReusedMotionMask = motionMask;
                     mReusedValidMask = validMask;
                     reuse_mode = "run";
+
+                    const float temporal_scale = 1.0f / static_cast<float>(std::max(1, used_stride));
+                    mDynamicObjectCleaner.SetTemporalFlowScale(temporal_scale);
                 }
                 else
                 {
@@ -3502,6 +3521,7 @@ namespace ORB_SLAM3
                     mReusedMotionMask.release();
                     mReusedValidMask.release();
                     mDynamicObjectCleaner.ResetRefinedTemporal();
+                    mDynamicObjectCleaner.SetTemporalFlowScale(1.0f);
                 }
             }
             else if (enable_reuse && mResidualCache.valid && cache_age <= max_reuse)
@@ -3552,17 +3572,22 @@ namespace ORB_SLAM3
                     mCurrResidualMotionMask = mResidualCache.motionMask;
                     mCurrResidualThr = mResidualCache.thr;
                     mCurrResidualFrameId = mResidualCache.frame_id; // keep origin id for residual-based pruning
+
+                    const float temporal_scale = 1.0f / static_cast<float>(std::max(1, mResidualCache.stride));
+                    mDynamicObjectCleaner.SetTemporalFlowScale(temporal_scale);
                 }
                 else
                 {
                     mReusedMotionMask.release();
                     mReusedValidMask.release();
+                    mDynamicObjectCleaner.SetTemporalFlowScale(1.0f);
                 }
             }
             else
             {
                 mReusedMotionMask.release();
                 mReusedValidMask.release();
+                mDynamicObjectCleaner.SetTemporalFlowScale(1.0f);
             }
 
             if (ydm_debug_sched)
@@ -5206,6 +5231,10 @@ void Tracking::VerifyAndPruneFeatures() {
             cv::resize(yolo_mask, yolo_mask, depth_for_mask.size(), 0, 0, cv::INTER_NEAREST);
     }
 
+    const bool has_instance_mask = (!mCurrInstanceIdMask.empty() &&
+                                    mCurrInstanceIdMask.type() == CV_32SC1 &&
+                                    mCurrInstanceIdMask.size() == depth_for_mask.size());
+
     const auto ydm_t_yolo_union = std::chrono::steady_clock::now();
     const double ydm_ms_yolo_union = ydm_ms_since(ydm_t, ydm_t_yolo_union);
     ydm_t = ydm_t_yolo_union;
@@ -5217,12 +5246,12 @@ void Tracking::VerifyAndPruneFeatures() {
                                   motionMaskUsed.size() == depth_for_mask.size());
     const bool bCheckMotion = has_motion_mask;
 
-    float kOverlapRatioTh = 0.60f;
+    float kOverlapRatioTh = 0.10f;
     if (const char* env = std::getenv("YDM_OVERLAP_DYNAMIC_TH"))
     {
-        try { kOverlapRatioTh = std::stof(std::string(env)); } catch (...) { kOverlapRatioTh = 0.60f; }
+        try { kOverlapRatioTh = std::stof(std::string(env)); } catch (...) { kOverlapRatioTh = 0.10f; }
         if (!(kOverlapRatioTh >= 0.0f && kOverlapRatioTh <= 1.0f))
-            kOverlapRatioTh = 0.60f;
+            kOverlapRatioTh = 0.10f;
     }
     const float kDepthMin = 0.1f;
     const float kDepthMax = 15.0f;
@@ -5255,8 +5284,17 @@ void Tracking::VerifyAndPruneFeatures() {
     }
 
     cv::Mat refined_mask = cv::Mat::zeros(depth_for_mask.size(), CV_8UC1);
+    struct OverlapStats
+    {
+        double sum = 0.0;
+        double min = 1.0;
+        double max = 0.0;
+        int count = 0;
+    };
+    std::unordered_map<std::string, OverlapStats> overlap_by_class;
     if (has_motion_mask && !yolo_mask.empty())
     {
+        #pragma omp parallel for if(mpORBextractorLeft->mvDynamicArea.size() > 2)
         for (size_t k = 0; k < mpORBextractorLeft->mvDynamicArea.size(); ++k)
         {
             cv::Rect safe = mpORBextractorLeft->mvDynamicArea[k] &
@@ -5264,7 +5302,17 @@ void Tracking::VerifyAndPruneFeatures() {
             if (safe.area() <= 0)
                 continue;
 
-            cv::Mat mask_roi = yolo_mask(safe);
+            cv::Mat mask_roi;
+            if (has_instance_mask)
+            {
+                const int instanceId = static_cast<int>(k) + 1;
+                cv::Mat instance_roi = mCurrInstanceIdMask(safe);
+                cv::compare(instance_roi, instanceId, mask_roi, cv::CMP_EQ);
+            }
+            else
+            {
+                mask_roi = yolo_mask(safe);
+            }
             if (cv::countNonZero(mask_roi) == 0)
                 continue;
 
@@ -5321,23 +5369,66 @@ void Tracking::VerifyAndPruneFeatures() {
                 cv::bitwise_and(motion_roi, validMaskUsed(safe), motion_roi_clean);
             else
                 motion_roi_clean = motion_roi;
-            cv::bitwise_and(motion_roi_clean, gradMask(safe), motion_roi_clean);
 
             cv::Mat overlap;
             cv::bitwise_and(depth_refined_roi_clean, motion_roi_clean, overlap);
             const float ratio = static_cast<float>(cv::countNonZero(overlap)) / static_cast<float>(mask_area);
+            const int instance_id = static_cast<int>(k) + 1;
+            const std::string cls = (k < mCurrInstanceClassNames.size()) ? mCurrInstanceClassNames[k] : std::string("unknown");
+            #pragma omp critical
+            {
+                OverlapStats &st = overlap_by_class[cls];
+                st.sum += ratio;
+                st.min = std::min(st.min, static_cast<double>(ratio));
+                st.max = std::max(st.max, static_cast<double>(ratio));
+                st.count += 1;
+                if (ydm_verbose)
+                {
+                    std::cout << "[YDM][OVERLAP-INS] F=" << mCurrentFrame.mnId
+                              << " id=" << instance_id
+                              << " class=" << cls
+                              << " ratio=" << std::fixed << std::setprecision(3) << ratio
+                              << std::endl;
+                }
+            }
             if (ratio > kOverlapRatioTh)
             {
-                cv::Mat dst = refined_mask(safe);
-                cv::Mat yolo_roi = yolo_mask(safe);
-                if (yolo_roi.type() != CV_8UC1)
-                    yolo_roi.convertTo(yolo_roi, CV_8UC1);
-                cv::Mat yolo_roi_clean;
-                cv::bitwise_and(yolo_roi, gradMask(safe), yolo_roi_clean);
-                cv::bitwise_or(dst, yolo_roi_clean, dst);
+                // Fill the whole semantic region (solid mask) when overlap is sufficient.
+                cv::Mat yolo_roi_clean = mask_roi;
+                if (yolo_roi_clean.type() != CV_8UC1)
+                    yolo_roi_clean.convertTo(yolo_roi_clean, CV_8UC1);
+                #pragma omp critical
+                {
+                    cv::Mat dst = refined_mask(safe);
+                    cv::bitwise_or(dst, yolo_roi_clean, dst);
+                }
             }
         }
     }
+
+    if (ydm_verbose && !overlap_by_class.empty())
+    {
+        std::vector<std::pair<std::string, OverlapStats>> sorted_stats;
+        sorted_stats.reserve(overlap_by_class.size());
+        for (const auto &kv : overlap_by_class)
+            sorted_stats.push_back(kv);
+        std::sort(sorted_stats.begin(), sorted_stats.end(),
+                  [](const auto &a, const auto &b) { return a.first < b.first; });
+
+        for (const auto &kv : sorted_stats)
+        {
+            const OverlapStats &st = kv.second;
+            const double avg = (st.count > 0) ? (st.sum / static_cast<double>(st.count)) : 0.0;
+            std::cout << "[YDM][OVERLAP] F=" << mCurrentFrame.mnId
+                      << " class=" << kv.first
+                      << " n=" << st.count
+                      << " avg=" << std::fixed << std::setprecision(3) << avg
+                      << " min=" << st.min
+                      << " max=" << st.max
+                      << std::endl;
+        }
+    }
+
 
     const auto ydm_t_refined = std::chrono::steady_clock::now();
     const double ydm_ms_refined = ydm_ms_since(ydm_t, ydm_t_refined);
@@ -5575,161 +5666,184 @@ void Tracking::VerifyAndPruneFeatures() {
 
         if (sDebugEnabled && (static_cast<int>(mCurrentFrame.mnId) % sDebugEvery == 0))
         {
-            const cv::Size targetSize = mImGray.size();
+            const cv::Mat yolo_mask_copy = yolo_mask.empty() ? cv::Mat() : yolo_mask.clone();
+            const cv::Mat refined_mask_copy = refined_mask.empty() ? cv::Mat() : refined_mask.clone();
+            const cv::Mat residual_copy = (has_residual_cache && !mCurrResidual.empty()) ? mCurrResidual.clone() : cv::Mat();
+            const cv::Mat residual_motion_copy = (has_residual_cache && !mCurrResidualMotionMask.empty()) ? mCurrResidualMotionMask.clone() : cv::Mat();
+            const cv::Mat flow_copy = (has_residual_cache && !mCurrFlowPrevToCurr.empty()) ? mCurrFlowPrevToCurr.clone() : cv::Mat();
+            const cv::Mat gray_copy = mImGray.empty() ? cv::Mat() : mImGray.clone();
+            const auto keys_copy = mCurrentFrame.mvKeysUn;
+            const auto outliers_copy = mCurrentFrame.mvbOutlier;
+            const auto map_points_copy = mCurrentFrame.mvpMapPoints;
+            const int frame_id_copy = static_cast<int>(mCurrentFrame.mnId);
+            const bool has_residual_cache_copy = has_residual_cache;
+            const float residual_max_copy = sResidualMax;
+            const float flow_max_copy = sFlowMax;
+            auto *viewer_ptr = mpViewer;
 
-            // 1) Raw YOLO mask (pseudocolor from yolo_mask)
-            cv::Mat rawYoloVis;
-            if (!yolo_mask.empty())
-            {
-                cv::Mat yolo_resized = yolo_mask;
-                if (yolo_mask.size() != targetSize)
-                    cv::resize(yolo_mask, yolo_resized, targetSize, 0, 0, cv::INTER_NEAREST);
-                cv::applyColorMap(yolo_resized, rawYoloVis, cv::COLORMAP_JET);
-            }
-            else
-            {
-                rawYoloVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
+            std::thread([viewer_ptr, yolo_mask_copy, refined_mask_copy, residual_copy, residual_motion_copy, flow_copy,
+                         gray_copy, keys_copy, outliers_copy, map_points_copy, frame_id_copy, has_residual_cache_copy,
+                         residual_max_copy, flow_max_copy]() mutable {
+                if (!viewer_ptr)
+                    return;
 
-            // 2) Refined mask (pseudocolor from final refined_mask)
-            cv::Mat refinedVis;
-            if (!refined_mask.empty())
-            {
-                cv::Mat ref_resized = refined_mask;
-                if (refined_mask.size() != targetSize)
-                    cv::resize(refined_mask, ref_resized, targetSize, 0, 0, cv::INTER_NEAREST);
-                cv::applyColorMap(ref_resized, refinedVis, cv::COLORMAP_JET);
-            }
-            else
-            {
-                refinedVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
+                const cv::Size targetSize = gray_copy.size();
+                if (targetSize.width <= 0 || targetSize.height <= 0)
+                    return;
 
-            // 3) Residual heatmap (pseudocolor from mCurrResidual)
-            cv::Mat residualVis;
-            if (has_residual_cache && !mCurrResidual.empty())
-            {
-                cv::Mat res_resized = mCurrResidual;
-                if (mCurrResidual.size() != targetSize)
-                    cv::resize(mCurrResidual, res_resized, targetSize, 0, 0, cv::INTER_LINEAR);
-
-                // Normalize to [0, 255] using configurable max
-                cv::Mat res_norm;
-                res_resized.convertTo(res_norm, CV_8UC1, 255.0 / sResidualMax, 0);
-                cv::applyColorMap(res_norm, residualVis, cv::COLORMAP_JET);
-            }
-            else
-            {
-                residualVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
-
-            // 4) Refined motion mask (binary -> pseudocolor)
-            cv::Mat refinedMotionVis;
-            if (has_residual_cache && !mCurrResidualMotionMask.empty())
-            {
-                cv::Mat mm_resized = mCurrResidualMotionMask;
-                if (mCurrResidualMotionMask.size() != targetSize)
-                    cv::resize(mCurrResidualMotionMask, mm_resized, targetSize, 0, 0, cv::INTER_NEAREST);
-                cv::applyColorMap(mm_resized, refinedMotionVis, cv::COLORMAP_JET);
-            }
-            else
-            {
-                refinedMotionVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
-
-            // 5) Raw flow magnitude (mCurrFlowPrevToCurr -> magnitude -> pseudocolor)
-            cv::Mat rawFlowVis;
-            if (has_residual_cache && !mCurrFlowPrevToCurr.empty())
-            {
-                cv::Mat flow_resized = mCurrFlowPrevToCurr;
-                if (mCurrFlowPrevToCurr.size() != targetSize)
-                    cv::resize(mCurrFlowPrevToCurr, flow_resized, targetSize, 0, 0, cv::INTER_LINEAR);
-
-                cv::Mat mag(targetSize, CV_32FC1, cv::Scalar(0));
-                for (int y = 0; y < targetSize.height; ++y)
+                // 1) Raw YOLO mask (pseudocolor from yolo_mask)
+                cv::Mat rawYoloVis;
+                if (!yolo_mask_copy.empty())
                 {
-                    const cv::Vec2f* fptr = flow_resized.ptr<cv::Vec2f>(y);
-                    float* mptr = mag.ptr<float>(y);
-                    for (int x = 0; x < targetSize.width; ++x)
-                    {
-                        const cv::Vec2f v = fptr[x];
-                        const float m = std::sqrt(v[0] * v[0] + v[1] * v[1]);
-                        mptr[x] = std::isfinite(m) ? m : 0.0f;
-                    }
+                    cv::Mat yolo_resized = yolo_mask_copy;
+                    if (yolo_mask_copy.size() != targetSize)
+                        cv::resize(yolo_mask_copy, yolo_resized, targetSize, 0, 0, cv::INTER_NEAREST);
+                    cv::applyColorMap(yolo_resized, rawYoloVis, cv::COLORMAP_JET);
+                }
+                else
+                {
+                    rawYoloVis = cv::Mat::zeros(targetSize, CV_8UC3);
                 }
 
-                cv::Mat mag_u8;
-                mag.convertTo(mag_u8, CV_8UC1, 255.0 / sFlowMax, 0);
-                cv::applyColorMap(mag_u8, rawFlowVis, cv::COLORMAP_JET);
-            }
-            else
-            {
-                rawFlowVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
-
-            // 6) Current frame with keypoints overlay
-            cv::Mat currentFrameVis;
-            if (!mImGray.empty())
-            {
-                // Convert grayscale to BGR
-                cv::Mat gray_resized = mImGray;
-                if (mImGray.size() != targetSize)
-                    cv::resize(mImGray, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
-                cv::cvtColor(gray_resized, currentFrameVis, cv::COLOR_GRAY2BGR);
-
-                // Draw keypoints
-                const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(mImGray.cols);
-                const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(mImGray.rows);
-                
-                for (size_t i = 0; i < mCurrentFrame.mvKeysUn.size(); ++i)
+                // 2) Refined mask (pseudocolor from final refined_mask)
+                cv::Mat refinedVis;
+                if (!refined_mask_copy.empty())
                 {
-                    const cv::KeyPoint& kp = mCurrentFrame.mvKeysUn[i];
-                    cv::Point2f pt(kp.pt.x * scale_x, kp.pt.y * scale_y);
-                    
-                    // Color code: green=inlier, red=outlier, yellow=new feature
-                    cv::Scalar color;
-                    if (i < mCurrentFrame.mvbOutlier.size() && mCurrentFrame.mvbOutlier[i])
-                    {
-                        color = cv::Scalar(0, 0, 255);  // Red: outlier/dynamic
-                    }
-                    else if (i < mCurrentFrame.mvpMapPoints.size() && mCurrentFrame.mvpMapPoints[i])
-                    {
-                        color = cv::Scalar(0, 255, 0);  // Green: inlier with map point
-                    }
-                    else
-                    {
-                        color = cv::Scalar(0, 255, 255); // Yellow: new feature
-                    }
-                    
-                    cv::circle(currentFrameVis, pt, 2, color, -1);
+                    cv::Mat ref_resized = refined_mask_copy;
+                    if (refined_mask_copy.size() != targetSize)
+                        cv::resize(refined_mask_copy, ref_resized, targetSize, 0, 0, cv::INTER_NEAREST);
+                    cv::applyColorMap(ref_resized, refinedVis, cv::COLORMAP_JET);
+                }
+                else
+                {
+                    refinedVis = cv::Mat::zeros(targetSize, CV_8UC3);
                 }
 
-                // Add statistics text
-                int total = mCurrentFrame.mvKeysUn.size();
-                int outliers = std::count(mCurrentFrame.mvbOutlier.begin(), mCurrentFrame.mvbOutlier.end(), true);
-                int inliers = total - outliers;
-                std::string stats = cv::format("Frame %d | Inliers: %d/%d", 
-                                               static_cast<int>(mCurrentFrame.mnId), inliers, total);
-                cv::putText(currentFrameVis, stats, cv::Point(10, currentFrameVis.rows - 15),
-                           cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 255, 255), 2);
-            }
-            else
-            {
-                currentFrameVis = cv::Mat::zeros(targetSize, CV_8UC3);
-            }
+                // 3) Residual heatmap (pseudocolor from mCurrResidual)
+                cv::Mat residualVis;
+                if (has_residual_cache_copy && !residual_copy.empty())
+                {
+                    cv::Mat res_resized = residual_copy;
+                    if (residual_copy.size() != targetSize)
+                        cv::resize(residual_copy, res_resized, targetSize, 0, 0, cv::INTER_LINEAR);
 
-            // Push to Viewer under lock
-            {
-                std::unique_lock<std::mutex> lock(mpViewer->mMutexPAFinsh);
-                mpViewer->mDebugRawYoloMask = rawYoloVis.clone();
-                mpViewer->mDebugRefinedMask = refinedVis.clone();
-                mpViewer->mDebugResidual = residualVis.clone();
-                mpViewer->mDebugRefinedMotionMask = refinedMotionVis.clone();
-                mpViewer->mDebugRawFlow = rawFlowVis.clone();
-                mpViewer->mDebugCurrentFrame = currentFrameVis.clone();
-                mpViewer->mnDebugFrameId = static_cast<int>(mCurrentFrame.mnId);
-                mpViewer->mbDebugDataReady = true;
-            }
+                    // Normalize to [0, 255] using configurable max
+                    cv::Mat res_norm;
+                    res_resized.convertTo(res_norm, CV_8UC1, 255.0 / residual_max_copy, 0);
+                    cv::applyColorMap(res_norm, residualVis, cv::COLORMAP_JET);
+                }
+                else
+                {
+                    residualVis = cv::Mat::zeros(targetSize, CV_8UC3);
+                }
+
+                // 4) Refined motion mask (binary -> pseudocolor)
+                cv::Mat refinedMotionVis;
+                if (has_residual_cache_copy && !residual_motion_copy.empty())
+                {
+                    cv::Mat mm_resized = residual_motion_copy;
+                    if (residual_motion_copy.size() != targetSize)
+                        cv::resize(residual_motion_copy, mm_resized, targetSize, 0, 0, cv::INTER_NEAREST);
+                    cv::applyColorMap(mm_resized, refinedMotionVis, cv::COLORMAP_JET);
+                }
+                else
+                {
+                    refinedMotionVis = cv::Mat::zeros(targetSize, CV_8UC3);
+                }
+
+                // 5) Raw flow magnitude (mCurrFlowPrevToCurr -> magnitude -> pseudocolor)
+                cv::Mat rawFlowVis;
+                if (has_residual_cache_copy && !flow_copy.empty())
+                {
+                    cv::Mat flow_resized = flow_copy;
+                    if (flow_copy.size() != targetSize)
+                        cv::resize(flow_copy, flow_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+
+                    cv::Mat mag(targetSize, CV_32FC1, cv::Scalar(0));
+                    for (int y = 0; y < targetSize.height; ++y)
+                    {
+                        const cv::Vec2f* fptr = flow_resized.ptr<cv::Vec2f>(y);
+                        float* mptr = mag.ptr<float>(y);
+                        for (int x = 0; x < targetSize.width; ++x)
+                        {
+                            const cv::Vec2f v = fptr[x];
+                            const float m = std::sqrt(v[0] * v[0] + v[1] * v[1]);
+                            mptr[x] = std::isfinite(m) ? m : 0.0f;
+                        }
+                    }
+
+                    cv::Mat mag_u8;
+                    mag.convertTo(mag_u8, CV_8UC1, 255.0 / flow_max_copy, 0);
+                    cv::applyColorMap(mag_u8, rawFlowVis, cv::COLORMAP_JET);
+                }
+                else
+                {
+                    rawFlowVis = cv::Mat::zeros(targetSize, CV_8UC3);
+                }
+
+                // 6) Current frame with keypoints overlay
+                cv::Mat currentFrameVis;
+                if (!gray_copy.empty())
+                {
+                    // Convert grayscale to BGR
+                    cv::Mat gray_resized = gray_copy;
+                    if (gray_copy.size() != targetSize)
+                        cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                    cv::cvtColor(gray_resized, currentFrameVis, cv::COLOR_GRAY2BGR);
+
+                    // Draw keypoints
+                    const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(gray_copy.cols);
+                    const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(gray_copy.rows);
+
+                    for (size_t i = 0; i < keys_copy.size(); ++i)
+                    {
+                        const cv::KeyPoint& kp = keys_copy[i];
+                        cv::Point2f pt(kp.pt.x * scale_x, kp.pt.y * scale_y);
+
+                        // Color code: green=inlier, red=outlier, yellow=new feature
+                        cv::Scalar color;
+                        if (i < outliers_copy.size() && outliers_copy[i])
+                        {
+                            color = cv::Scalar(0, 0, 255);  // Red: outlier/dynamic
+                        }
+                        else if (i < map_points_copy.size() && map_points_copy[i])
+                        {
+                            color = cv::Scalar(0, 255, 0);  // Green: inlier with map point
+                        }
+                        else
+                        {
+                            color = cv::Scalar(0, 255, 255); // Yellow: new feature
+                        }
+
+                        cv::circle(currentFrameVis, pt, 2, color, -1);
+                    }
+
+                    // Add statistics text
+                    int total = static_cast<int>(keys_copy.size());
+                    int outliers = std::count(outliers_copy.begin(), outliers_copy.end(), true);
+                    int inliers = total - outliers;
+                    std::string stats = cv::format("Frame %d | Inliers: %d/%d", frame_id_copy, inliers, total);
+                    cv::putText(currentFrameVis, stats, cv::Point(10, currentFrameVis.rows - 15),
+                               cv::FONT_HERSHEY_SIMPLEX, 0.6, cv::Scalar(255, 255, 255), 2);
+                }
+                else
+                {
+                    currentFrameVis = cv::Mat::zeros(targetSize, CV_8UC3);
+                }
+
+                // Push to Viewer under lock
+                {
+                    std::unique_lock<std::mutex> lock(viewer_ptr->mMutexPAFinsh);
+                    viewer_ptr->mDebugRawYoloMask = rawYoloVis.clone();
+                    viewer_ptr->mDebugRefinedMask = refinedVis.clone();
+                    viewer_ptr->mDebugResidual = residualVis.clone();
+                    viewer_ptr->mDebugRefinedMotionMask = refinedMotionVis.clone();
+                    viewer_ptr->mDebugRawFlow = rawFlowVis.clone();
+                    viewer_ptr->mDebugCurrentFrame = currentFrameVis.clone();
+                    viewer_ptr->mnDebugFrameId = frame_id_copy;
+                    viewer_ptr->mbDebugDataReady = true;
+                }
+            }).detach();
         }
     }
 }

@@ -266,6 +266,16 @@ bool Yolov8SegOnnx::OnnxDetect(cv::Mat& srcImg, std::vector<OutputParams>& outpu
 	}
 	else return false;
 }
+
+void Yolov8SegOnnx::SetThresholds(float classThreshold, float nmsThreshold, float maskThreshold)
+{
+	if (classThreshold >= 0.0f)
+		_classThreshold = classThreshold;
+	if (nmsThreshold >= 0.0f)
+		_nmsThreshold = nmsThreshold;
+	if (maskThreshold >= 0.0f)
+		_maskThreshold = maskThreshold;
+}
 bool Yolov8SegOnnx::OnnxBatchDetect(std::vector<cv::Mat>& srcImgs, std::vector<std::vector<OutputParams>>& output) {
 	// std:: cout<< "OnnxBatchDetect" << std::endl;
 	vector<Vec4d> params;

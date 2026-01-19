@@ -5,7 +5,11 @@
 */
 #pragma once
 #include <iostream>
-#include<memory>
+#include <memory>
+#include <string>
+#include <vector>
+#include <numeric>
+#include <functional>
 #include <opencv2/opencv.hpp>
 #include "yolov8_utils.h"
 #include<onnxruntime_cxx_api.h>
@@ -58,6 +62,9 @@ public:
 	* \param[out] output:detection results of input images.
 	*/
 	bool OnnxBatchDetect(std::vector<cv::Mat>& srcImg, std::vector<std::vector<OutputParams>>& output);
+
+	// Configure thresholds (set negative to keep current value)
+	void SetThresholds(float classThreshold, float nmsThreshold, float maskThreshold);
 
 private:
 

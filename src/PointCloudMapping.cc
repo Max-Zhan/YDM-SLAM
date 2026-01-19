@@ -9,6 +9,13 @@
 #include "Map.h"
 
 #include <opencv2/opencv.hpp>
+// Avoid OpenCV cvflann macro leaking into PCL/flann headers
+#ifdef FLANN_NAMESPACE
+#undef FLANN_NAMESPACE
+#endif
+#define FLANN_NAMESPACE flann
+#include <flann/defines.h>
+
 #include <pcl/common/transforms.h>
 #include <pcl/point_types.h>
 #include <pcl/filters/voxel_grid.h>
