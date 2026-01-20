@@ -20,12 +20,15 @@
 #include "ORBmatcher.h"
 
 #include<mutex>
+#include <cmath>
 
 namespace ORB_SLAM3
 {
 
 long unsigned int MapPoint::nNextId=0;
 mutex MapPoint::mGlobalMutex;
+float MapPoint::sDynTauDrop = 0.7f;
+float MapPoint::sDynWMin = 1e-3f;
 
 MapPoint::MapPoint():
     mnFirstKFid(0), mnFirstFrame(0), nObs(0), mnTrackReferenceForFrame(0),
@@ -34,6 +37,7 @@ MapPoint::MapPoint():
     mpReplaced(static_cast<MapPoint*>(NULL))
 {
     mpReplaced = static_cast<MapPoint*>(NULL);
+    mDynLogOdds = 0.0f;
 }
 
 MapPoint::MapPoint(const Eigen::Vector3f &Pos, KeyFrame *pRefKF, Map* pMap):
@@ -43,6 +47,7 @@ MapPoint::MapPoint(const Eigen::Vector3f &Pos, KeyFrame *pRefKF, Map* pMap):
     mpReplaced(static_cast<MapPoint*>(NULL)), mfMinDistance(0), mfMaxDistance(0), mpMap(pMap),
     mnOriginMapId(pMap->GetId())
 {
+    mDynLogOdds = 0.0f;
     SetWorldPos(Pos);
 
     mNormalVector.setZero();
@@ -62,6 +67,7 @@ MapPoint::MapPoint(const double invDepth, cv::Point2f uv_init, KeyFrame* pRefKF,
     mpReplaced(static_cast<MapPoint*>(NULL)), mfMinDistance(0), mfMaxDistance(0), mpMap(pMap),
     mnOriginMapId(pMap->GetId())
 {
+    mDynLogOdds = 0.0f;
     mInvDepth=invDepth;
     mInitU=(double)uv_init.x;
     mInitV=(double)uv_init.y;
@@ -81,6 +87,7 @@ MapPoint::MapPoint(const Eigen::Vector3f &Pos, Map* pMap, Frame* pFrame, const i
     mnCorrectedReference(0), mnBAGlobalForKF(0), mpRefKF(static_cast<KeyFrame*>(NULL)), mnVisible(1),
     mnFound(1), mbBad(false), mpReplaced(NULL), mpMap(pMap), mnOriginMapId(pMap->GetId())
 {
+    mDynLogOdds = 0.0f;
     SetWorldPos(Pos);
 
     Eigen::Vector3f Ow;
@@ -113,6 +120,49 @@ MapPoint::MapPoint(const Eigen::Vector3f &Pos, Map* pMap, Frame* pFrame, const i
     // MapPoints can be created from Tracking and Local Mapping. This mutex avoid conflicts with id.
     unique_lock<mutex> lock(mpMap->mMutexPointCreation);
     mnId=nNextId++;
+}
+
+float MapPoint::GetDynamicProb() const
+{
+    std::lock_guard<std::mutex> lock(mMutexDynProb);
+    const float L = mDynLogOdds;
+    const float p = 1.0f / (1.0f + std::exp(-L));
+    return p;
+}
+
+void MapPoint::UpdateDynamicProbFromObs(float p_obs, float rho, float eta, float Lmin, float Lmax)
+{
+    const float eps = 1e-3f;
+    if (p_obs < eps) p_obs = eps;
+    if (p_obs > 1.0f - eps) p_obs = 1.0f - eps;
+    const float l = std::log(p_obs / (1.0f - p_obs));
+
+    std::lock_guard<std::mutex> lock(mMutexDynProb);
+    float L = mDynLogOdds;
+    L = rho * L + eta * l;
+    if (L < Lmin) L = Lmin;
+    if (L > Lmax) L = Lmax;
+    mDynLogOdds = L;
+}
+
+void MapPoint::SetDynTauDrop(float tau)
+{
+    sDynTauDrop = tau;
+}
+
+float MapPoint::GetDynTauDrop()
+{
+    return sDynTauDrop;
+}
+
+void MapPoint::SetDynWMin(float wmin)
+{
+    sDynWMin = wmin;
+}
+
+float MapPoint::GetDynWMin()
+{
+    return sDynWMin;
 }
 
 void MapPoint::SetWorldPos(const Eigen::Vector3f &Pos) {

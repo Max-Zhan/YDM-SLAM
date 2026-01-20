@@ -6,7 +6,7 @@
 
   <!-- OctoMap settings -->
   <arg name="octomap_resolution" default="0.10" />
-  <arg name="octomap_cloud_in" default="/ydm/static_cloud" />
+  <arg name="octomap_cloud_in" default="/ydm/static_cloud_cam" />
   <arg name="octomap_max_range" default="8.0" />
   <arg name="octomap_filter_speckles" default="true" />
 

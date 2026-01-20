@@ -564,9 +564,13 @@ public:
     // 可选：仅动态物体点云（用于语义/动态层展示，不参与静态地图）
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr mptrPointCloudDynamic;
 
+    // 可选：free-space 点云（仅用于 clearing，不参与建图）
+    pcl::PointCloud<pcl::PointXYZRGBA>::Ptr mptrPointCloudFree;
+
     // 动态对象信息
     std::vector<cv::Mat> mvDynamicMask;
     std::vector<cv::Rect2i> mvDynamicArea;
+    cv::Mat mDynProbMap; // CV_32FC1
 
 
 };

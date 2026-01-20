@@ -4,6 +4,9 @@
 
 #include <memory>
 #include <string>
+#include <thread>
+#include <atomic>
+#include <mutex>
 
 #include <ros/ros.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -32,10 +35,18 @@ public:
     // Safe to call even if ros::init() was not called; it will no-op.
     bool IsReady() const;
 
-    void Publish(
-        const pcl::PointCloud<pcl::PointXYZRGBA>& cloud_orb,
-        const pcl::PointCloud<pcl::PointXYZRGBA>* cloud_dyn_orb,
+    // Publish camera-frame point clouds for clearing (no axis/world transform).
+    void PublishCameraCloud(
+        const pcl::PointCloud<pcl::PointXYZRGBA>& static_cam_orb,
+        const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_cam_orb,
+        const pcl::PointCloud<pcl::PointXYZRGBA>* free_space_cam_orb,
         const Sophus::SE3f& Twc_orb,
+        double timestamp_sec);
+
+    // Optional: publish map-frame clouds for RViz (ORB world -> ROS map axes).
+    void PublishMapCloud(
+        const pcl::PointCloud<pcl::PointXYZRGBA>& static_map_orb,
+        const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_map_orb,
         double timestamp_sec);
 
 private:
@@ -43,6 +54,8 @@ private:
 
     void EnsureInit();
     void PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp);
+    void StartTfKeepalive();
+    void TfKeepaliveLoop(double rate_hz);
 
     // ORB(optical-like) -> ROS(map ENU-like): [x y z] -> [z, -x, -y]
     static Eigen::Matrix3f R_orb_to_ros();
@@ -53,12 +66,22 @@ private:
 
     ros::Publisher pub_static_;
     ros::Publisher pub_dynamic_;
+    ros::Publisher pub_free_space_;
+    ros::Publisher pub_static_map_;
+    ros::Publisher pub_dynamic_map_;
     ros::Publisher pub_pose_;
 
     tf2_ros::TransformBroadcaster tf_br_;
 
     std::string frame_id_map_;
     std::string frame_id_camera_;
+
+    std::atomic<bool> tf_keepalive_running_{false};
+    std::thread tf_keepalive_thread_;
+    std::mutex tf_keepalive_mutex_;
+    Sophus::SE3f last_twc_orb_ = Sophus::SE3f();
+    ros::Time last_stamp_;
+    bool has_last_twc_ = false;
 };
 
 } // namespace ORB_SLAM3

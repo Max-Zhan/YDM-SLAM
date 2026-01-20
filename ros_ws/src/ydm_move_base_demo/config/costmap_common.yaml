@@ -21,25 +21,26 @@ voxel_layer:
   mark_threshold: 0
 
   publish_voxel_map: true
-  observation_sources: static_cloud dynamic_cloud
+  observation_sources: static_cloud free_cloud
 
   static_cloud:
     data_type: PointCloud2
-    topic: /ydm/static_cloud
+    topic: /ydm/static_cloud_cam
     marking: true
     clearing: true
-    observation_persistence: 0.5
+    obstacle_range: 4.0
+    raytrace_range: 6.0
+    observation_persistence: 0.0
     min_obstacle_height: 0.05
     max_obstacle_height: 2.0
 
-  dynamic_cloud:
+  free_cloud:
     data_type: PointCloud2
-    topic: /ydm/dynamic_cloud
-    marking: true
+    topic: /ydm/free_space_cloud_cam
+    marking: false
     clearing: true
-    observation_persistence: 0.2
-    min_obstacle_height: 0.05
-    max_obstacle_height: 2.0
+    obstacle_range: 0.0
+    raytrace_range: 6.0
 
 # If you have a true 2D map later, you can add static_layer back.
 static_layer:

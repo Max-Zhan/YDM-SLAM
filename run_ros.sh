@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Run the ROS1 all-in-one visualization stack (OctoMap + move_base demo + RViz).
 # This launch expects YDM-SLAM to be running in another terminal and publishing:
-#   /ydm/static_cloud (PointCloud2) + TF (map -> camera)
+#   /ydm/static_cloud_cam (PointCloud2) + TF (map -> camera)
 #
 # Usage:
 #   ./run_ros.sh
@@ -61,7 +61,7 @@ log "Launching: ydm_octomap_bridge/ydm_all_in_one.launch (frame_id=${FRAME_ID}, 
 log "Hint: run SLAM in another terminal with: YDM_ROS=1 ./run_dynamic.sh"
 
 if [[ "$WAIT_FOR_TF" == "1" ]]; then
-  log "Waiting (up to ${WAIT_SECS}s) for SLAM TF (${FRAME_ID} -> ${ROBOT_BASE_FRAME}) and /ydm/static_cloud ..."
+  log "Waiting (up to ${WAIT_SECS}s) for SLAM TF (${FRAME_ID} -> ${ROBOT_BASE_FRAME}) and /ydm/static_cloud_cam ..."
   start_ts=$(date +%s)
   while true; do
     now_ts=$(date +%s)
@@ -75,7 +75,7 @@ if [[ "$WAIT_FOR_TF" == "1" ]]; then
     fi
 
     have_cloud=0
-    if rostopic list 2>/dev/null | grep -q '^/ydm/static_cloud$'; then
+    if rostopic list 2>/dev/null | grep -q '^/ydm/static_cloud_cam$'; then
       have_cloud=1
     fi
 
@@ -92,7 +92,7 @@ if [[ "$WAIT_FOR_TF" == "1" ]]; then
     fi
 
     if [[ "$have_cloud" == "1" && "$have_tf" == "1" ]]; then
-      log "Detected /ydm/static_cloud and TF (${FRAME_ID} -> ${ROBOT_BASE_FRAME})."
+      log "Detected /ydm/static_cloud_cam and TF (${FRAME_ID} -> ${ROBOT_BASE_FRAME})."
       break
     fi
 

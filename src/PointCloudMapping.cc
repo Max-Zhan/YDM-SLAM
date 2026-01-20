@@ -141,6 +141,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloud(new pcl::PointCloud<pcl::PointXYZRGBA>);
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloudDynamic(new pcl::PointCloud<pcl::PointXYZRGBA>);
+    pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloudFree(new pcl::PointCloud<pcl::PointXYZRGBA>);
     
     // DEBUG: Check mask propagation
     // NOTE: Printing and especially cv::imwrite() are very expensive; keep them off by default.
@@ -178,6 +179,19 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     if (minDepth < 0.0f) minDepth = 0.0f;
     if (maxDepth <= 0.0f) maxDepth = 6.0f;
 
+    // Free-space ray endpoint sampling (for clearing-only cloud)
+    int freeStride = 6;
+    if (const char* e = std::getenv("YDM_FREE_CLOUD_STRIDE"))
+    {
+        try { freeStride = std::max(1, std::stoi(std::string(e))); } catch(...) { freeStride = 6; }
+    }
+    float freeRange = maxDepth;
+    if (const char* e = std::getenv("YDM_FREE_CLOUD_RANGE")) { try { freeRange = std::stof(std::string(e)); } catch(...) {} }
+    float freeMargin = 0.5f;
+    if (const char* e = std::getenv("YDM_FREE_CLOUD_MARGIN")) { try { freeMargin = std::stof(std::string(e)); } catch(...) {} }
+    if (freeRange <= 0.0f) freeRange = maxDepth;
+    const float freeZ = std::max(minDepth, freeRange - freeMargin);
+
     // Dynamic mask filter toggle (default on)
     bool filterDynamic = true;
     if (const char* e = std::getenv("YDM_PCD_FILTER_DYNAMIC"))
@@ -192,6 +206,24 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     {
         if (std::string(e) == "1") dumpDynamic = true;
     }
+
+        // Optional: dilate dynamic mask (reduce boundary leakage)
+        int dynamicDilate = 7;
+        if (const char* e = std::getenv("YDM_PCD_DYNAMIC_DILATE"))
+        {
+            try { dynamicDilate = std::max(0, std::stoi(std::string(e))); } catch(...) { dynamicDilate = 7; }
+        }
+        std::vector<cv::Mat> dynamicMasks = kf->mvDynamicMask;
+        if (dynamicDilate > 0)
+        {
+            const int k = 2 * dynamicDilate + 1;
+            const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k));
+            for (auto &mask : dynamicMasks)
+            {
+                if (mask.empty()) continue;
+                cv::dilate(mask, mask, kernel);
+            }
+        }
 
     // Depth edge/jump filter toggle and params (default on)
     bool edgeFilter = true;
@@ -215,7 +247,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
             bool isDynamic = false;
             if (filterDynamic || dumpDynamic)
             {
-                for (const cv::Mat& mask : kf->mvDynamicMask)
+                for (const cv::Mat& mask : dynamicMasks)
                 {
                     if (mask.empty()) continue;
                     if (m < mask.rows && n < mask.cols)
@@ -228,6 +260,17 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
                     }
                 }
             }
+
+            // Dynamic probability hook (per-pixel)
+            float p_dyn = 0.5f;
+            if (!kf->mDynProbMap.empty() && kf->mDynProbMap.type() == CV_32FC1)
+            {
+                if (m < kf->mDynProbMap.rows && n < kf->mDynProbMap.cols)
+                    p_dyn = kf->mDynProbMap.ptr<float>(m)[n];
+            }
+            const float w_static = 1.0f - p_dyn;
+            if (w_static <= 0.5f)
+                isDynamic = true;
             float d = 0;
             if (kf->imDepth.type() == CV_32F)
             {
@@ -241,9 +284,21 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
             {
                 continue;
             }
-            
+            const bool depth_valid = std::isfinite(d) && d >= minDepth && d <= maxDepth;
+
+            // 生成 free-space 点：无效深度或动态像素
+            if ((!depth_valid || isDynamic) && (m % freeStride == 0) && (n % freeStride == 0))
+            {
+                pcl::PointXYZRGBA pf;
+                pf.z = freeZ;
+                pf.x = (n - kf->cx) * pf.z / kf->fx;
+                pf.y = (m - kf->cy) * pf.z / kf->fy;
+                pf.r = 0; pf.g = 0; pf.b = 0; pf.a = 255;
+                pPointCloudFree->points.push_back(pf);
+            }
+
             // 过滤无效深度值
-            if (d < minDepth || d > maxDepth)
+            if (!depth_valid)
                 continue;
 
             // Simple edge filtering (depth jump)
@@ -304,10 +359,15 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     pPointCloudDynamic->height = 1;
     pPointCloudDynamic->width = pPointCloudDynamic->points.size();
     pPointCloudDynamic->is_dense = true;
+
+    pPointCloudFree->height = 1;
+    pPointCloudFree->width = pPointCloudFree->points.size();
+    pPointCloudFree->is_dense = true;
     
     // 保存到关键帧
     kf->mptrPointCloud = pPointCloud;
     kf->mptrPointCloudDynamic = pPointCloudDynamic;
+    kf->mptrPointCloudFree = pPointCloudFree;
 }
 
 void PointCloudMapping::viewer()
@@ -373,21 +433,38 @@ void PointCloudMapping::viewer()
             Eigen::Matrix4f Twc_f = pKF->GetPoseInverse().matrix();
             pcl::transformPointCloud(*(pKF->mptrPointCloud), *p, Twc_f);
 
-            // Native ROS publish (optional): publish per-keyframe clouds for online OctoMap/RViz.
+            // Native ROS publish (optional): publish per-keyframe clouds for online OctoMap/costmap.
 #ifdef YDM_WITH_ROS
             const bool ydm_ros = (std::getenv("YDM_ROS") && std::string(std::getenv("YDM_ROS")) == "1");
             if(ydm_ros)
             {
-                // p is already in ORB world (Twc applied). Publish in ORB world; RosBridge will convert to ROS map axes.
-                pcl::PointCloud<pcl::PointXYZRGBA>* dyn = nullptr;
-                pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pd;
+                const double stamp_sec = pKF->mTimeStamp;
+
+                // Camera-frame clouds (no transform): for clearing in costmap/octomap.
+                const pcl::PointCloud<pcl::PointXYZRGBA>* dyn_cam = nullptr;
+                const pcl::PointCloud<pcl::PointXYZRGBA>* free_cam = nullptr;
+                if(pKF->mptrPointCloudDynamic && !pKF->mptrPointCloudDynamic->empty())
+                    dyn_cam = pKF->mptrPointCloudDynamic.get();
+                if(pKF->mptrPointCloudFree && !pKF->mptrPointCloudFree->empty())
+                    free_cam = pKF->mptrPointCloudFree.get();
+
+                ORB_SLAM3::RosBridge::Instance().PublishCameraCloud(
+                    *(pKF->mptrPointCloud),
+                    dyn_cam,
+                    free_cam,
+                    pKF->GetPoseInverse(),
+                    stamp_sec);
+
+                // Optional: map-frame clouds for RViz.
+                pcl::PointCloud<pcl::PointXYZRGBA>* dyn_map = nullptr;
+                pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pd_map;
                 if(pKF->mptrPointCloudDynamic && !pKF->mptrPointCloudDynamic->empty())
                 {
-                    pd.reset(new pcl::PointCloud<pcl::PointXYZRGBA>);
-                    pcl::transformPointCloud(*(pKF->mptrPointCloudDynamic), *pd, Twc_f);
-                    dyn = pd.get();
+                    pd_map.reset(new pcl::PointCloud<pcl::PointXYZRGBA>);
+                    pcl::transformPointCloud(*(pKF->mptrPointCloudDynamic), *pd_map, Twc_f);
+                    dyn_map = pd_map.get();
                 }
-                ORB_SLAM3::RosBridge::Instance().Publish(*p, dyn, pKF->GetPoseInverse(), 0.0);
+                ORB_SLAM3::RosBridge::Instance().PublishMapCloud(*p, dyn_map, stamp_sec);
             }
             else
             {
@@ -395,7 +472,7 @@ void PointCloudMapping::viewer()
                 if(!warned)
                 {
                     warned = true;
-                    std::cout << "[YDM_ROS] Native ROS publishing is compiled in, but disabled. Run with YDM_ROS=1 to publish /ydm/static_cloud and /ydm/dynamic_cloud." << std::endl;
+                    std::cout << "[YDM_ROS] Native ROS publishing is compiled in, but disabled. Run with YDM_ROS=1 to publish /ydm/static_cloud_cam and /ydm/dynamic_cloud_cam." << std::endl;
                 }
             }
 #endif

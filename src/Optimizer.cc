@@ -47,6 +47,24 @@
 
 namespace ORB_SLAM3
 {
+static inline float ClampWeight(float w, float w_min)
+{
+    return (w < w_min) ? w_min : w;
+}
+
+static inline float StaticWeightFromFrame(const Frame* pFrame, size_t idx)
+{
+    if (pFrame && idx < pFrame->mvStaticWeight.size())
+        return ClampWeight(pFrame->mvStaticWeight[idx], MapPoint::GetDynWMin());
+    return 1.0f;
+}
+
+static inline float StaticWeightFromMapPoint(const MapPoint* pMP)
+{
+    if (pMP)
+        return ClampWeight(1.0f - pMP->GetDynamicProb(), MapPoint::GetDynWMin());
+    return 1.0f;
+}
 bool sortByVal(const pair<MapPoint*, int> &a, const pair<MapPoint*, int> &b)
 {
     return (a.second < b.second);
@@ -160,6 +178,11 @@ void Optimizer::BundleAdjustment(const vector<KeyFrame *> &vpKFs, const vector<M
                 continue;
             nEdges++;
 
+            const float p_dyn = pMP->GetDynamicProb();
+            if (p_dyn > MapPoint::GetDynTauDrop())
+                continue;
+            const float w_static = StaticWeightFromMapPoint(pMP);
+
             const int leftIndex = get<0>(mit->second);
 
             if(leftIndex != -1 && pKF->mvuRight[get<0>(mit->second)]<0)
@@ -175,7 +198,7 @@ void Optimizer::BundleAdjustment(const vector<KeyFrame *> &vpKFs, const vector<M
                 e->setVertex(1, dynamic_cast<g2o::OptimizableGraph::Vertex*>(optimizer.vertex(pKF->mnId)));
                 e->setMeasurement(obs);
                 const float &invSigma2 = pKF->mvInvLevelSigma2[kpUn.octave];
-                e->setInformation(Eigen::Matrix2d::Identity()*invSigma2);
+                e->setInformation(Eigen::Matrix2d::Identity()*invSigma2*w_static);
 
                 if(bRobust)
                 {
@@ -206,7 +229,7 @@ void Optimizer::BundleAdjustment(const vector<KeyFrame *> &vpKFs, const vector<M
                 e->setVertex(1, dynamic_cast<g2o::OptimizableGraph::Vertex*>(optimizer.vertex(pKF->mnId)));
                 e->setMeasurement(obs);
                 const float &invSigma2 = pKF->mvInvLevelSigma2[kpUn.octave];
-                Eigen::Matrix3d Info = Eigen::Matrix3d::Identity()*invSigma2;
+                Eigen::Matrix3d Info = Eigen::Matrix3d::Identity()*invSigma2*w_static;
                 e->setInformation(Info);
 
                 if(bRobust)
@@ -245,7 +268,7 @@ void Optimizer::BundleAdjustment(const vector<KeyFrame *> &vpKFs, const vector<M
                     e->setVertex(1, dynamic_cast<g2o::OptimizableGraph::Vertex*>(optimizer.vertex(pKF->mnId)));
                     e->setMeasurement(obs);
                     const float &invSigma2 = pKF->mvInvLevelSigma2[kp.octave];
-                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2);
+                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2*w_static);
 
                     g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);
@@ -602,6 +625,13 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
     for(size_t i=0; i<vpMPs.size(); i++)
     {
         MapPoint* pMP = vpMPs[i];
+        const float p_dyn = pMP->GetDynamicProb();
+        if (p_dyn > MapPoint::GetDynTauDrop())
+        {
+            vbNotIncludedMP[i] = true;
+            continue;
+        }
+        const float w_static = StaticWeightFromMapPoint(pMP);
         g2o::VertexSBAPointXYZ* vPoint = new g2o::VertexSBAPointXYZ();
         vPoint->setEstimate(pMP->GetWorldPos().cast<double>());
         unsigned long id = pMP->mnId+iniMPid+1;
@@ -645,7 +675,7 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
                     e->setMeasurement(obs);
                     const float invSigma2 = pKFi->mvInvLevelSigma2[kpUn.octave];
 
-                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2);
+                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2*w_static);
 
                     g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);
@@ -672,7 +702,7 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
                     e->setMeasurement(obs);
                     const float invSigma2 = pKFi->mvInvLevelSigma2[kpUn.octave];
 
-                    e->setInformation(Eigen::Matrix3d::Identity()*invSigma2);
+                    e->setInformation(Eigen::Matrix3d::Identity()*invSigma2*w_static);
 
                     g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);
@@ -702,7 +732,7 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
                         e->setVertex(1, VP);
                         e->setMeasurement(obs);
                         const float invSigma2 = pKFi->mvInvLevelSigma2[kpUn.octave];
-                        e->setInformation(Eigen::Matrix2d::Identity()*invSigma2);
+                        e->setInformation(Eigen::Matrix2d::Identity()*invSigma2*w_static);
 
                         g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
                         e->setRobustKernel(rk);
@@ -879,6 +909,14 @@ int Optimizer::PoseOptimization(Frame *pFrame)
         MapPoint* pMP = pFrame->mvpMapPoints[i];
         if(pMP)
         {
+            const float p_dyn = (i < pFrame->mvDynProb.size()) ? pFrame->mvDynProb[i] : pMP->GetDynamicProb();
+            if (p_dyn > pFrame->mDynTauDrop)
+            {
+                pFrame->mvbOutlier[i] = true;
+                continue;
+            }
+            const float w_static = StaticWeightFromFrame(pFrame, i);
+
             //Conventional SLAM
             if(!pFrame->mpCamera2){
                 // Monocular observation
@@ -896,7 +934,7 @@ int Optimizer::PoseOptimization(Frame *pFrame)
                     e->setVertex(0, dynamic_cast<g2o::OptimizableGraph::Vertex*>(optimizer.vertex(0)));
                     e->setMeasurement(obs);
                     const float invSigma2 = pFrame->mvInvLevelSigma2[kpUn.octave];
-                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2);
+                    e->setInformation(Eigen::Matrix2d::Identity()*invSigma2*w_static);
 
                     g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);
@@ -925,7 +963,7 @@ int Optimizer::PoseOptimization(Frame *pFrame)
                     e->setVertex(0, dynamic_cast<g2o::OptimizableGraph::Vertex*>(optimizer.vertex(0)));
                     e->setMeasurement(obs);
                     const float invSigma2 = pFrame->mvInvLevelSigma2[kpUn.octave];
-                    Eigen::Matrix3d Info = Eigen::Matrix3d::Identity()*invSigma2;
+                    Eigen::Matrix3d Info = Eigen::Matrix3d::Identity()*invSigma2*w_static;
                     e->setInformation(Info);
 
                     g2o::RobustKernelHuber* rk = new g2o::RobustKernelHuber;
@@ -964,7 +1002,7 @@ int Optimizer::PoseOptimization(Frame *pFrame)
                     e->setVertex(0, dynamic_cast<g2o::OptimizableGraph::Vertex *>(optimizer.vertex(0)));
                     e->setMeasurement(obs);
                     const float invSigma2 = pFrame->mvInvLevelSigma2[kpUn.octave];
-                    e->setInformation(Eigen::Matrix2d::Identity() * invSigma2);
+                    e->setInformation(Eigen::Matrix2d::Identity() * invSigma2 * w_static);
 
                     g2o::RobustKernelHuber *rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);
@@ -991,7 +1029,7 @@ int Optimizer::PoseOptimization(Frame *pFrame)
                     e->setVertex(0, dynamic_cast<g2o::OptimizableGraph::Vertex *>(optimizer.vertex(0)));
                     e->setMeasurement(obs);
                     const float invSigma2 = pFrame->mvInvLevelSigma2[kpUn.octave];
-                    e->setInformation(Eigen::Matrix2d::Identity() * invSigma2);
+                    e->setInformation(Eigen::Matrix2d::Identity() * invSigma2 * w_static);
 
                     g2o::RobustKernelHuber *rk = new g2o::RobustKernelHuber;
                     e->setRobustKernel(rk);

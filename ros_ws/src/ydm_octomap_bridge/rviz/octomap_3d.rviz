@@ -27,7 +27,7 @@ Visualization Manager:
     - Class: rviz/PointCloud2
       Enabled: true
       Name: static_cloud
-      Topic: /ydm/static_cloud
+      Topic: /ydm/static_cloud_cam
       Queue Size: 5
       Style: Points
       Size (Pixels): 2

@@ -10,6 +10,18 @@
 
 namespace ORB_SLAM3 {
 
+namespace {
+ros::Time SelectStamp(double timestamp_sec) {
+    if (timestamp_sec > 0.0) {
+        const char* force_kf = std::getenv("YDM_ROS_USE_KF_TIME");
+        if ((force_kf && std::string(force_kf) == "1") || ros::Time::isSimTime()) {
+            return ros::Time(timestamp_sec);
+        }
+    }
+    return ros::Time::now();
+}
+} // namespace
+
 RosBridge& RosBridge::Instance() {
     static RosBridge instance;
     return instance;
@@ -35,18 +47,70 @@ void RosBridge::EnsureInit() {
     if (const char* e = std::getenv("YDM_ROS_CAMERA_FRAME")) frame_id_camera_ = std::string(e);
 
     // Latch point clouds so late subscribers can still get the last frame.
-    pub_static_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud", 1, true);
-    pub_dynamic_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud", 1, true);
+    pub_static_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_cam", 1, true);
+    pub_dynamic_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud_cam", 1, true);
+    pub_free_space_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/free_space_cloud_cam", 1, true);
+    pub_static_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_map", 1, true);
+    pub_dynamic_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud_map", 1, true);
     pub_pose_ = nh_->advertise<geometry_msgs::PoseStamped>("/ydm/camera_pose", 1);
+
+    StartTfKeepalive();
 
     initialized_ = true;
 }
 
 Eigen::Matrix3f RosBridge::R_orb_to_ros() {
+    // 读取环境变量配置不同的转换模式
+    // YDM_ROS_TRANSFORM_MODE: IDENTITY | FLIP_Z | CAMERA_OPTICAL (default) | NO_FLIP_Y
+    const char* transform_mode = std::getenv("YDM_ROS_TRANSFORM_MODE");
+    
     Eigen::Matrix3f R;
-    R << 0.f, 0.f, 1.f,
-        -1.f, 0.f, 0.f,
-         0.f,-1.f, 0.f;
+    
+    if (transform_mode && std::string(transform_mode) == "IDENTITY") {
+        // 模式1：不转换（用于调试）
+        // ORB: (x_right, y_down, z_forward) → ROS: (x_right, y_down, z_forward)
+        R = Eigen::Matrix3f::Identity();
+        std::cout << "[RosBridge] Using IDENTITY transform (no rotation)" << std::endl;
+    }
+    else if (transform_mode && std::string(transform_mode) == "FLIP_Z") {
+        // 模式2：仅翻转Z轴（如果地面/天花板颠倒）
+        // ORB: (x_right, y_down, z_forward) → ROS: (z_forward, -x_left, y_down)
+        R << 0.f, 0.f, 1.f,
+            -1.f, 0.f, 0.f,
+             0.f, 1.f, 0.f;  // z_ros = +y_orb (不翻转y)
+        std::cout << "[RosBridge] Using FLIP_Z transform (z_ros = +y_orb)" << std::endl;
+    }
+    else if (transform_mode && std::string(transform_mode) == "NO_FLIP_Y") {
+        // 模式3：标准转换但不翻转Y轴（调试用）
+        R << 0.f, 0.f, 1.f,
+            -1.f, 0.f, 0.f,
+             0.f, 1.f, 0.f;
+        std::cout << "[RosBridge] Using NO_FLIP_Y transform" << std::endl;
+    }
+    else if (transform_mode && std::string(transform_mode) == "CAMERA_OPTICAL") {
+        // 模式4：标准相机光学坐标系转换（与默认相同）
+        // ORB: (x_right, y_down, z_forward) → ROS: (z_forward, -x_left, -y_up)
+        R << 0.f, 0.f, 1.f,
+            -1.f, 0.f, 0.f,
+             0.f,-1.f, 0.f;
+        std::cout << "[RosBridge] Using CAMERA_OPTICAL transform (explicit)" << std::endl;
+    }
+    else {
+        // 默认：标准OpenCV → ROS转换
+        // ORB: (x_right, y_down, z_forward) → ROS: (z_forward, -x_left, -y_up)
+        // 即: x_ros = z_orb, y_ros = -x_orb, z_ros = -y_orb
+        R << 0.f, 0.f, 1.f,
+            -1.f, 0.f, 0.f,
+             0.f,-1.f, 0.f;
+        
+        static bool first_call = true;
+        if (first_call) {
+            std::cout << "[RosBridge] Using default CAMERA_OPTICAL transform (set YDM_ROS_TRANSFORM_MODE to change)" << std::endl;
+            std::cout << "[RosBridge] Available modes: IDENTITY | FLIP_Z | NO_FLIP_Y | CAMERA_OPTICAL" << std::endl;
+            first_call = false;
+        }
+    }
+    
     return R;
 }
 
@@ -56,7 +120,9 @@ void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
     const Eigen::Matrix3f Rwc_orb = Twc_orb.rotationMatrix();
     const Eigen::Vector3f twc_orb = Twc_orb.translation();
 
-    const Eigen::Matrix3f Rwc_ros = R * Rwc_orb * R.transpose();
+    // Map frame uses ROS axes; camera frame stays ORB/optical.
+    // Transform camera->map: v_map_ros = R * (Rwc_orb * v_cam_orb)
+    const Eigen::Matrix3f Rwc_ros = R * Rwc_orb;
     const Eigen::Vector3f twc_ros = R * twc_orb;
 
     Eigen::Quaternionf q(Rwc_ros);
@@ -85,26 +151,99 @@ void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
     pub_pose_.publish(pose);
 }
 
-void RosBridge::Publish(
-    const pcl::PointCloud<pcl::PointXYZRGBA>& cloud_orb,
-    const pcl::PointCloud<pcl::PointXYZRGBA>* cloud_dyn_orb,
+void RosBridge::StartTfKeepalive() {
+    if (tf_keepalive_running_) return;
+    double rate_hz = 0.0;
+    if (const char* env = std::getenv("YDM_ROS_TF_RATE_HZ")) {
+        try { rate_hz = std::stod(std::string(env)); } catch (...) { rate_hz = 0.0; }
+    }
+    if (rate_hz <= 0.0) return;
+
+    tf_keepalive_running_ = true;
+    tf_keepalive_thread_ = std::thread(&RosBridge::TfKeepaliveLoop, this, rate_hz);
+    tf_keepalive_thread_.detach();
+}
+
+void RosBridge::TfKeepaliveLoop(double rate_hz) {
+    ros::Rate rate(rate_hz);
+    while (ros::ok() && tf_keepalive_running_) {
+        Sophus::SE3f twc;
+        ros::Time stamp;
+        bool has_pose = false;
+        {
+            std::lock_guard<std::mutex> lock(tf_keepalive_mutex_);
+            has_pose = has_last_twc_;
+            twc = last_twc_orb_;
+            stamp = last_stamp_.isZero() ? ros::Time::now() : last_stamp_;
+        }
+        if (has_pose) {
+            PublishTF(twc, stamp);
+        }
+        rate.sleep();
+    }
+}
+
+void RosBridge::PublishCameraCloud(
+    const pcl::PointCloud<pcl::PointXYZRGBA>& static_cam_orb,
+    const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_cam_orb,
+    const pcl::PointCloud<pcl::PointXYZRGBA>* free_space_cam_orb,
     const Sophus::SE3f& Twc_orb,
     double timestamp_sec)
 {
     EnsureInit();
     if (!IsReady()) return;
 
-    const ros::Time stamp = (timestamp_sec > 0.0) ? ros::Time(timestamp_sec) : ros::Time::now();
+    const ros::Time stamp = SelectStamp(timestamp_sec);
 
     // Publish TF/pose
     PublishTF(Twc_orb, stamp);
 
-    // Convert clouds into ROS map frame (axis fix)
+    {
+        std::lock_guard<std::mutex> lock(tf_keepalive_mutex_);
+        last_twc_orb_ = Twc_orb;
+        last_stamp_ = stamp;
+        has_last_twc_ = true;
+    }
+
+    sensor_msgs::PointCloud2 msg;
+    pcl::toROSMsg(static_cam_orb, msg);
+    msg.header.stamp = stamp;
+    msg.header.frame_id = frame_id_camera_;
+    pub_static_.publish(msg);
+
+    if (dynamic_cam_orb && !dynamic_cam_orb->empty()) {
+        sensor_msgs::PointCloud2 msgd;
+        pcl::toROSMsg(*dynamic_cam_orb, msgd);
+        msgd.header.stamp = stamp;
+        msgd.header.frame_id = frame_id_camera_;
+        pub_dynamic_.publish(msgd);
+    }
+
+    if (free_space_cam_orb && !free_space_cam_orb->empty()) {
+        sensor_msgs::PointCloud2 msgf;
+        pcl::toROSMsg(*free_space_cam_orb, msgf);
+        msgf.header.stamp = stamp;
+        msgf.header.frame_id = frame_id_camera_;
+        pub_free_space_.publish(msgf);
+    }
+}
+
+void RosBridge::PublishMapCloud(
+    const pcl::PointCloud<pcl::PointXYZRGBA>& static_map_orb,
+    const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_map_orb,
+    double timestamp_sec)
+{
+    EnsureInit();
+    if (!IsReady()) return;
+
+    const ros::Time stamp = SelectStamp(timestamp_sec);
+
+    // Convert ORB world clouds into ROS map axes.
     const Eigen::Matrix3f R = R_orb_to_ros();
 
     pcl::PointCloud<pcl::PointXYZRGBA> cloud_ros;
-    cloud_ros.reserve(cloud_orb.size());
-    for (const auto& p : cloud_orb.points) {
+    cloud_ros.reserve(static_map_orb.size());
+    for (const auto& p : static_map_orb.points) {
         pcl::PointXYZRGBA q = p;
         const Eigen::Vector3f v(p.x, p.y, p.z);
         const Eigen::Vector3f vr = R * v;
@@ -121,12 +260,12 @@ void RosBridge::Publish(
     pcl::toROSMsg(cloud_ros, msg);
     msg.header.stamp = stamp;
     msg.header.frame_id = frame_id_map_;
-    pub_static_.publish(msg);
+    pub_static_map_.publish(msg);
 
-    if (cloud_dyn_orb && !cloud_dyn_orb->empty()) {
+    if (dynamic_map_orb && !dynamic_map_orb->empty()) {
         pcl::PointCloud<pcl::PointXYZRGBA> cloud_dyn_ros;
-        cloud_dyn_ros.reserve(cloud_dyn_orb->size());
-        for (const auto& p : cloud_dyn_orb->points) {
+        cloud_dyn_ros.reserve(dynamic_map_orb->size());
+        for (const auto& p : dynamic_map_orb->points) {
             pcl::PointXYZRGBA q = p;
             const Eigen::Vector3f v(p.x, p.y, p.z);
             const Eigen::Vector3f vr = R * v;
@@ -143,7 +282,7 @@ void RosBridge::Publish(
         pcl::toROSMsg(cloud_dyn_ros, msgd);
         msgd.header.stamp = stamp;
         msgd.header.frame_id = frame_id_map_;
-        pub_dynamic_.publish(msgd);
+        pub_dynamic_map_.publish(msgd);
     }
 }
 

@@ -160,6 +160,15 @@ public:
     void PreSave(set<KeyFrame*>& spKF,set<MapPoint*>& spMP);
     void PostLoad(map<long unsigned int, KeyFrame*>& mpKFid, map<long unsigned int, MapPoint*>& mpMPid);
 
+    // Dynamic probability (log-odds) access
+    float GetDynamicProb() const;
+    void UpdateDynamicProbFromObs(float p_obs, float rho, float eta, float Lmin, float Lmax);
+
+    static void SetDynTauDrop(float tau);
+    static float GetDynTauDrop();
+    static void SetDynWMin(float wmin);
+    static float GetDynWMin();
+
 public:
     long unsigned int mnId;
     static long unsigned int nNextId;
@@ -248,6 +257,12 @@ protected:
      std::mutex mMutexPos;
      std::mutex mMutexFeatures;
      std::mutex mMutexMap;
+
+    // Dynamic probability (log-odds)
+    mutable std::mutex mMutexDynProb;
+    float mDynLogOdds = 0.0f;
+    static float sDynTauDrop;
+    static float sDynWMin;
 
 };
 

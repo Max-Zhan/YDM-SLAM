@@ -22,6 +22,9 @@
 #include <opencv2/core/core.hpp>
 #include <opencv2/highgui/highgui.hpp>
 
+#include <cstdlib>
+#include <string>
+
 #include<mutex>
 
 namespace ORB_SLAM3
@@ -153,6 +156,7 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
         mnTrackedVO=0;
         const float r = 5;
         int n = vCurrentKeys.size();
+        const bool drawDynProb = (std::getenv("YDM_DRAW_DYNPROB") && std::string(std::getenv("YDM_DRAW_DYNPROB")) == "1");
         for(int i=0;i<n;i++)
         {
             if(vbVO[i] || vbMap[i])
@@ -190,6 +194,17 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
                     cv::rectangle(im,pt1,pt2,odometryColor);
                     cv::circle(im,point,2,odometryColor,-1);
                     mnTrackedVO++;
+                }
+
+                if (drawDynProb && i < currentFrame.mvDynProb.size())
+                {
+                    float p = currentFrame.mvDynProb[i];
+                    if (p < 0.f) p = 0.f;
+                    if (p > 1.f) p = 1.f;
+                    const int rC = static_cast<int>(255.0f * p);
+                    const int gC = static_cast<int>(255.0f * (1.0f - p));
+                    const cv::Scalar dynColor(0, gC, rC);
+                    cv::circle(im, point, 3, dynColor, -1);
                 }
             }
         }

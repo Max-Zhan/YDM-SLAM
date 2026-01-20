@@ -3,7 +3,7 @@
 
   <arg name="frame_id" default="map" />
   <arg name="resolution" default="0.10" />
-  <arg name="cloud_in" default="/ydm/static_cloud" />
+  <arg name="cloud_in" default="/ydm/static_cloud_cam" />
 
   <!-- Performance / quality knobs (match common blog setups) -->
   <arg name="max_range" default="-1.0" />

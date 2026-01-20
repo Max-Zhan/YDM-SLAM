@@ -250,6 +250,17 @@ public:
     std::vector<cv::Mat> mvDynamicMask;
     std::vector<cv::Rect2i> mvDynamicArea;
 
+    // Dynamic probability (per-feature)
+    std::vector<float> mvDynProb;
+    std::vector<float> mvStaticWeight;
+    std::vector<bool> mvbDynOutlier;
+    float mDynTauDrop = 0.7f;
+    cv::Mat mDynProbMap; // CV_32FC1 optional per-pixel dynamic probability
+
+    inline bool IsDynOutlier(size_t i) const {
+        return (i < mvbDynOutlier.size() && mvbDynOutlier[i]);
+    }
+
     // Keypoints are assigned to cells in a grid to reduce matching complexity when projecting MapPoints.
     static float mfGridElementWidthInv;
     static float mfGridElementHeightInv;

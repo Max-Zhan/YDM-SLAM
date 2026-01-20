@@ -169,6 +169,8 @@ add_library(${PROJECT_NAME} SHARED
         src/FlowNetOnnx.cpp
         src/DynamicObjectCleaner.cc
         src/PointCloudMapping.cc
+        src/DynamicProb/DynamicProbEstimator.cc
+        src/DynamicProb/DynamicProbAsyncCache.cc
         include/System.h
         include/Tracking.h
         include/LocalMapping.h
@@ -198,6 +200,9 @@ add_library(${PROJECT_NAME} SHARED
         include/TwoViewReconstruction.h
         include/SerializationUtils.h
         include/Config.h
+        include/DynamicProb/DynamicProbParams.h
+        include/DynamicProb/DynamicProbEstimator.h
+        include/DynamicProb/DynamicProbAsyncCache.h
         include/Settings.h
         include/YoloDetect.h
         include/yolov8_seg_onnx.h

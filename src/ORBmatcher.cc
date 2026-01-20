@@ -85,6 +85,9 @@ namespace ORB_SLAM3
                     {
                         const size_t idx = *vit;
 
+                        if (F.IsDynOutlier(idx))
+                            continue;
+
                         if(F.mvpMapPoints[idx])
                             if(F.mvpMapPoints[idx]->Observations()>0)
                                 continue;
@@ -275,6 +278,9 @@ namespace ORB_SLAM3
                         if(F.Nleft == -1){
                             const unsigned int realIdxF = vIndicesF[iF];
 
+                            if (F.IsDynOutlier(realIdxF))
+                                continue;
+
                             if(vpMapPointMatches[realIdxF])
                                 continue;
 
@@ -295,6 +301,9 @@ namespace ORB_SLAM3
                         }
                         else{
                             const unsigned int realIdxF = vIndicesF[iF];
+
+                            if (F.IsDynOutlier(realIdxF))
+                                continue;
 
                             if(vpMapPointMatches[realIdxF])
                                 continue;
@@ -1743,6 +1752,9 @@ namespace ORB_SLAM3
                     for(vector<size_t>::const_iterator vit=vIndices2.begin(), vend=vIndices2.end(); vit!=vend; vit++)
                     {
                         const size_t i2 = *vit;
+
+                        if (CurrentFrame.IsDynOutlier(i2))
+                            continue;
 
                         if(CurrentFrame.mvpMapPoints[i2])
                             if(CurrentFrame.mvpMapPoints[i2]->Observations()>0)

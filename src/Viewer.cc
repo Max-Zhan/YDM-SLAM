@@ -416,7 +416,7 @@ void Viewer::Run()
                 if (ydm_view_debug_enabled)
                 {
                     cv::namedWindow("YDM Debug: Six-Panel View", cv::WINDOW_NORMAL);
-                    std::cout << "[YDM_VIEW_DEBUG] Enabled: showing six-panel debug window (Raw YOLO / Refined / Residual / Motion Mask / Raw Flow / Current Frame)" << std::endl;
+                    std::cout << "[YDM_VIEW_DEBUG] Enabled: showing six-panel debug window (Raw YOLO / Refined / DynProb Points / Motion Mask / Raw Flow / Current Frame)" << std::endl;
                     
                     if (ydm_view_debug_save)
                     {
@@ -472,7 +472,7 @@ void Viewer::Run()
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
                     cv::putText(p2, "Refined Mask", cv::Point(10, 30), 
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
-                    cv::putText(p3, "Residual (Raw)", cv::Point(10, 30), 
+                    cv::putText(p3, "DynProb Points", cv::Point(10, 30), 
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
                     cv::putText(p4, "Refined Motion Mask", cv::Point(10, 30), 
                                cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);

@@ -120,6 +120,8 @@ bool YoloDetection::Detect()
     objectMask = cv::Mat::zeros(image.size(), CV_8UC1);
     mInstanceIdMask = cv::Mat::zeros(image.size(), CV_32SC1);
     mvInstanceClassNames.clear();
+    mvInstanceClassIds.clear();
+    mvInstanceScores.clear();
     // std:: cout<< "objectMask size: " << objectMask.size() << " image size: " << image.size() << endl;
 
     const auto ydm_t0_infer = std::chrono::steady_clock::now();
@@ -156,6 +158,8 @@ bool YoloDetection::Detect()
                 {
                     const int instanceId = static_cast<int>(mvInstanceClassNames.size()) + 1;
                     mvInstanceClassNames.push_back(cls);
+                    mvInstanceClassIds.push_back(result[i].id);
+                    mvInstanceScores.push_back(result[i].confidence);
                     mInstanceIdMask(result[i].box).setTo(instanceId, result[i].boxMask);
                 }
 

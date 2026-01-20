@@ -24,6 +24,7 @@
 //#define REGISTER_TIMES
 
 #include "CameraModels/GeometricCamera.h"
+#include "DynamicProb/DynamicProbParams.h"
 
 #include <unistd.h>
 #include <stdio.h>
@@ -112,6 +113,8 @@ namespace ORB_SLAM3 {
         float viewPointF() {return viewPointF_;}
         float imageViewerScale() {return imageViewerScale_;}
 
+        const DynamicProbParams& dynamicProbParams() const {return dynamicProbParams_;}
+
         int keyFrameMinFrames() {return keyFrameMinFrames_;}
         int keyFrameMaxFrames() {return keyFrameMaxFrames_;}
 
@@ -156,6 +159,7 @@ namespace ORB_SLAM3 {
         void readViewer(cv::FileStorage& fSettings);
         void readLoadAndSave(cv::FileStorage& fSettings);
         void readOtherParameters(cv::FileStorage& fSettings);
+        void readDynamicProbParams(cv::FileStorage& fSettings);
 
         void precomputeRectificationMaps();
 
@@ -230,6 +234,8 @@ namespace ORB_SLAM3 {
          * Other stuff
          */
         float thFarPoints_;
+
+        DynamicProbParams dynamicProbParams_;
 
         /*
          * Keyframe insertion stuff

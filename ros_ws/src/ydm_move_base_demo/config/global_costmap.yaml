@@ -8,11 +8,11 @@ global_costmap:
   robot_base_frame: camera
   update_frequency: 5.0
   publish_frequency: 2.0
-  transform_tolerance: 0.8
+  transform_tolerance: 0.2
 
   rolling_window: true
-  width: 30.0
-  height: 30.0
+  width: 60.0
+  height: 60.0
   resolution: 0.10
 
   plugins:

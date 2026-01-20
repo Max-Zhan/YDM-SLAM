@@ -52,7 +52,7 @@ Visualization Manager:
     - Class: rviz/PointCloud2
       Enabled: true
       Name: YDM Static Cloud
-      Topic: /ydm/static_cloud
+      Topic: /ydm/static_cloud_cam
       Queue Size: 1
       Style: Points
       Size (Pixels): 2
@@ -63,7 +63,7 @@ Visualization Manager:
     - Class: rviz/PointCloud2
       Enabled: true
       Name: YDM Dynamic Cloud
-      Topic: /ydm/dynamic_cloud
+      Topic: /ydm/dynamic_cloud_cam
       Queue Size: 1
       Style: Points
       Size (Pixels): 3

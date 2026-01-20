@@ -41,10 +41,17 @@
 #include "GeometricCamera.h"
 
 #include <mutex>
-#include <unordered_set>
+#include <future>
+#include <chrono>
 #include <deque>
+#include <unordered_set>
+#include <iomanip>
+#include <memory>
+#include <fstream>
 #include "YoloDetect.h"
 #include "DynamicObjectCleaner.h"
+#include "DynamicProb/DynamicProbEstimator.h"
+#include "DynamicProb/DynamicProbAsyncCache.h"
 
 namespace ORB_SLAM3
 {
@@ -156,6 +163,8 @@ public:
     // DIO-SLAM-style dynamic filtering state (current frame)
     cv::Mat mCurrInstanceIdMask;
     std::vector<std::string> mCurrInstanceClassNames;
+    std::vector<int> mCurrInstanceClassIds;
+    std::vector<float> mCurrInstanceScores;
 
     // Dynamic rigid mask propagation state
     cv::Mat mPrevDynamicRigidMask;
@@ -197,6 +206,57 @@ public:
 
     DynamicObjectCleaner mDynamicObjectCleaner;
 
+    // Dynamic probability module
+    DynamicProbParams mDynProbParams;
+    std::unique_ptr<DynamicProbEstimator> mpDynProbEstimator;
+    DynamicProbAsyncCache mDynProbCache;
+    cv::Mat mPrevDynProbMap;
+    DynamicProbStats mLastDynProbStats;
+    std::ofstream mDynProbLog;
+    bool mDynProbLogInit = false;
+    long unsigned int mDynProbFrameId = 0;
+
+    // ========== YDM Performance Profiling ==========
+    struct PerformanceStats {
+        // 每帧的计时（毫秒）
+        double yolo_ms = 0.0;
+        double orb_extract_ms = 0.0;
+        double flownet_ms = 0.0;
+        double verify_prune_ms = 0.0;
+        double pose_predict_ms = 0.0;
+        double track_localmap_ms = 0.0;
+        double total_frame_ms = 0.0;
+        
+        // 滑动窗口统计（每10帧）
+        static constexpr int WINDOW_SIZE = 10;
+        std::deque<double> yolo_window;
+        std::deque<double> orb_window;
+        std::deque<double> flownet_window;
+        std::deque<double> verify_window;
+        std::deque<double> pose_window;
+        std::deque<double> track_window;
+        std::deque<double> total_window;
+        
+        int frame_count = 0;
+        
+        void AddSample(double yolo, double orb, double flownet, double verify, 
+                      double pose, double track, double total);
+        void PrintStats();
+        double GetAverage(const std::deque<double>& window);
+    };
+    
+    PerformanceStats mPerfStats;
+    std::chrono::steady_clock::time_point mFrameStartTime;
+    
+    // FlowNet异步执行
+    std::future<bool> mFlowNetFuture;
+    bool mFlowNetAsync = false;
+    cv::Mat mAsyncFlowResult;
+    cv::Mat mAsyncResidualResult;
+    cv::Mat mAsyncValidMaskResult;
+    cv::Mat mAsyncMotionMaskResult;
+    float mAsyncThrResult = 0.0f;
+
     // Initialization Variables (Monocular)
     std::vector<int> mvIniLastMatches;
     std::vector<int> mvIniMatches;
@@ -232,6 +292,16 @@ public:
     vector<MapPoint*> GetLocalMapMPS();
 
     bool mbWriteStats;
+
+    // YDM Performance Profiling
+    void StartFrameTiming();
+    void RecordYoloTime(double ms);
+    void RecordORBTime(double ms);
+    void RecordFlowNetTime(double ms);
+    void RecordVerifyTime(double ms);
+    void RecordPoseTime(double ms);
+    void RecordTrackTime(double ms);
+    void EndFrameTiming();
 
 #ifdef REGISTER_TIMES
     void LocalMapStats2File();
@@ -434,6 +504,7 @@ protected:
     Sophus::SE3f mTlr;
 
     void newParameterLoader(Settings* settings);
+    void ComputeDynamicProbabilities();
 
 #ifdef REGISTER_LOOP
     bool Stop();

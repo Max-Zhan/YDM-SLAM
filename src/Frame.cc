@@ -91,6 +91,12 @@ Frame::Frame(const Frame &frame)
     mmProjectPoints = frame.mmProjectPoints;
     mmMatchedInImage = frame.mmMatchedInImage;
 
+    mvDynProb = frame.mvDynProb;
+    mvStaticWeight = frame.mvStaticWeight;
+    mvbDynOutlier = frame.mvbDynOutlier;
+    mDynTauDrop = frame.mDynTauDrop;
+    mDynProbMap = frame.mDynProbMap.clone();
+
 #ifdef REGISTER_TIMES
     mTimeStereoMatch = frame.mTimeStereoMatch;
     mTimeORB_Ext = frame.mTimeORB_Ext;
@@ -147,6 +153,21 @@ Frame::Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeSt
 
     mvpMapPoints = vector<MapPoint*>(N,static_cast<MapPoint*>(NULL));
     mvbOutlier = vector<bool>(N,false);
+    mvDynProb = vector<float>(N, 0.5f);
+    mvStaticWeight = vector<float>(N, 0.5f);
+    mvbDynOutlier = vector<bool>(N,false);
+    mvDynProb = vector<float>(N, 0.5f);
+    mvStaticWeight = vector<float>(N, 0.5f);
+    mvbDynOutlier = vector<bool>(N,false);
+    mvDynProb = vector<float>(N, 0.5f);
+    mvStaticWeight = vector<float>(N, 0.5f);
+    mvbDynOutlier = vector<bool>(N,false);
+    mvDynProb = vector<float>(N, 0.5f);
+    mvStaticWeight = vector<float>(N, 0.5f);
+    mvbDynOutlier = vector<bool>(N,false);
+    mvDynProb = vector<float>(N, 0.5f);
+    mvStaticWeight = vector<float>(N, 0.5f);
+    mvbDynOutlier = vector<bool>(N,false);
     mmProjectPoints.clear();
     mmMatchedInImage.clear();
 

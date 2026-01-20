@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <cctype>
 
 using namespace std;
 
@@ -173,6 +174,9 @@ namespace ORB_SLAM3 {
         cout << "\t-Loaded Atlas settings" << endl;
         readOtherParameters(fSettings);
         cout << "\t-Loaded misc parameters" << endl;
+
+        readDynamicProbParams(fSettings);
+        cout << "\t-Loaded dynamic probability parameters" << endl;
 
         if(bNeedToRectify_){
             precomputeRectificationMaps();
@@ -499,6 +503,131 @@ namespace ORB_SLAM3 {
             keyFrameMinFrames_ = 0;
         if (keyFrameMaxFrames_ < keyFrameMinFrames_)
             keyFrameMaxFrames_ = keyFrameMinFrames_;
+    }
+
+    static void FillDefaultDynamicPriors(DynamicProbParams &params)
+    {
+        // Default COCO priors (fallback)
+        params.class_priors_by_name.clear();
+        params.class_priors_by_name["person"] = 0.85f;
+        params.class_priors_by_name["bicycle"] = 0.85f;
+        params.class_priors_by_name["motorcycle"] = 0.85f;
+
+        params.class_priors_by_name["car"] = 0.70f;
+        params.class_priors_by_name["bus"] = 0.70f;
+        params.class_priors_by_name["truck"] = 0.70f;
+
+        params.class_priors_by_name["chair"] = 0.50f;
+        params.class_priors_by_name["suitcase"] = 0.50f;
+        params.class_priors_by_name["tv"] = 0.50f;
+        params.class_priors_by_name["mouse"] = 0.50f;
+
+        params.class_priors_by_id.assign(80, params.p_bg);
+        // COCO IDs (based on yolov8 class order)
+        params.class_priors_by_id[0] = 0.85f;  // person
+        params.class_priors_by_id[1] = 0.85f;  // bicycle
+        params.class_priors_by_id[3] = 0.85f;  // motorcycle
+        params.class_priors_by_id[2] = 0.70f;  // car
+        params.class_priors_by_id[5] = 0.70f;  // bus
+        params.class_priors_by_id[7] = 0.70f;  // truck
+        params.class_priors_by_id[56] = 0.50f; // chair
+        params.class_priors_by_id[28] = 0.50f; // suitcase
+        params.class_priors_by_id[62] = 0.50f; // tv
+        params.class_priors_by_id[64] = 0.50f; // mouse
+    }
+
+    void Settings::readDynamicProbParams(cv::FileStorage& fSettings) {
+        bool found;
+
+        DynamicProbParams p;
+        p.enabled = readParameter<int>(fSettings, "DynamicProb.Enabled", found, false);
+        if (!found) p.enabled = true;
+
+        p.p_bg = readParameter<float>(fSettings, "DynamicProb.Pbg", found, false);
+        if (!found) p.p_bg = 0.05f;
+
+        p.a_bd = readParameter<float>(fSettings, "DynamicProb.BoundarySlope", found, false);
+        if (!found) p.a_bd = 0.15f;
+
+        p.alpha_score = readParameter<float>(fSettings, "DynamicProb.ScoreAlpha", found, false);
+        if (!found) p.alpha_score = 1.0f;
+
+        p.tau_r = readParameter<float>(fSettings, "DynamicProb.ResidualTau", found, false);
+        if (!found) p.tau_r = 1.0f;
+
+        p.sr_min = readParameter<float>(fSettings, "DynamicProb.ResidualSRMin", found, false);
+        if (!found) p.sr_min = 0.25f;
+
+        p.sr_ratio = readParameter<float>(fSettings, "DynamicProb.ResidualSRRatio", found, false);
+        if (!found) p.sr_ratio = 0.25f;
+
+        p.sigma_epi = readParameter<float>(fSettings, "DynamicProb.SigmaEpi", found, false);
+        if (!found) p.sigma_epi = 1.0f;
+
+        p.tau_epi = readParameter<float>(fSettings, "DynamicProb.TauEpi", found, false);
+        if (!found) p.tau_epi = 0.75f;
+
+        p.f_inlier_min = readParameter<int>(fSettings, "DynamicProb.FInlierMin", found, false);
+        if (!found) p.f_inlier_min = 50;
+
+        p.f_max_samples = readParameter<int>(fSettings, "DynamicProb.FMaxSamples", found, false);
+        if (!found) p.f_max_samples = 500;
+
+        p.f_every_n = readParameter<int>(fSettings, "DynamicProb.FEveryN", found, false);
+        if (!found) p.f_every_n = 3;
+
+        p.lambda_w = readParameter<float>(fSettings, "DynamicProb.WeightLambda", found, false);
+        if (!found) p.lambda_w = 5.0f;
+
+        p.tau_drop = readParameter<float>(fSettings, "DynamicProb.TauDrop", found, false);
+        if (!found) p.tau_drop = 0.7f;
+
+        p.w_min = readParameter<float>(fSettings, "DynamicProb.WMin", found, false);
+        if (!found) p.w_min = 1e-3f;
+
+        p.rho = readParameter<float>(fSettings, "DynamicProb.Rho", found, false);
+        if (!found) p.rho = 0.99f;
+
+        p.eta = readParameter<float>(fSettings, "DynamicProb.Eta", found, false);
+        if (!found) p.eta = 1.0f;
+
+        p.Lmin = readParameter<float>(fSettings, "DynamicProb.Lmin", found, false);
+        if (!found) p.Lmin = -6.0f;
+
+        p.Lmax = readParameter<float>(fSettings, "DynamicProb.Lmax", found, false);
+        if (!found) p.Lmax = 6.0f;
+
+        p.warp_decay = readParameter<float>(fSettings, "DynamicProb.WarpDecay", found, false);
+        if (!found) p.warp_decay = 0.98f;
+
+        FillDefaultDynamicPriors(p);
+
+        cv::FileNode priors = fSettings["DynamicProb.Priors"];
+        if (!priors.empty())
+        {
+            for (auto it = priors.begin(); it != priors.end(); ++it)
+            {
+                const std::string key = (*it).name();
+                const float val = (float)(*it);
+                bool is_id = !key.empty() && std::all_of(key.begin(), key.end(), ::isdigit);
+                if (is_id)
+                {
+                    int id = std::stoi(key);
+                    if (id >= 0)
+                    {
+                        if (id >= static_cast<int>(p.class_priors_by_id.size()))
+                            p.class_priors_by_id.resize(id + 1, p.p_bg);
+                        p.class_priors_by_id[id] = val;
+                    }
+                }
+                else
+                {
+                    p.class_priors_by_name[key] = val;
+                }
+            }
+        }
+
+        dynamicProbParams_ = p;
     }
 
     void Settings::precomputeRectificationMaps() {

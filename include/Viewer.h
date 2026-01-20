@@ -74,7 +74,7 @@ public:
     // Four-window display: Raw YOLO mask, Refined mask, Residual heatmap, Refined motion mask
     cv::Mat mDebugRawYoloMask;       // Raw YOLO mask (BGR, pseudocolor)
     cv::Mat mDebugRefinedMask;       // Refined mask after depth+flow correction (BGR, pseudocolor)
-    cv::Mat mDebugResidual;          // FlowNet residual heatmap (BGR, pseudocolor)
+    cv::Mat mDebugResidual;          // Current frame + dynamic probability overlay (BGR)
     cv::Mat mDebugRefinedMotionMask; // Iteratively refined motion mask (BGR, pseudocolor)
     cv::Mat mDebugRawFlow;           // Raw optical flow magnitude (BGR, pseudocolor)
     cv::Mat mDebugCurrentFrame;      // Current frame RGB with keypoints overlay (BGR)

@@ -102,6 +102,12 @@ namespace ORB_SLAM3
                 {
                 }
             }
+
+            // Dynamic probability defaults when Settings object is not provided
+            mDynProbParams = DynamicProbParams();
+            mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
+            MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
+            MapPoint::SetDynWMin(mDynProbParams.w_min);
         }
 
         initID = 0;
@@ -574,6 +580,12 @@ namespace ORB_SLAM3
         mpCamera = settings->camera1();
         mpCamera = mpAtlas->AddCamera(mpCamera);
 
+        // Dynamic probability parameters
+        mDynProbParams = settings->dynamicProbParams();
+        mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
+        MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
+        MapPoint::SetDynWMin(mDynProbParams.w_min);
+
         if (settings->needToUndistort())
         {
             mDistCoef = settings->camera1DistortionCoef();
@@ -657,6 +669,101 @@ namespace ORB_SLAM3
         mpImuCalib = new IMU::Calib(Tbc, Ng * sf, Na * sf, Ngw / sf, Naw / sf);
 
         mpImuPreintegratedFromLastKF = new IMU::Preintegrated(IMU::Bias(), *mpImuCalib);
+    }
+
+    void Tracking::ComputeDynamicProbabilities()
+    {
+        if (!mpDynProbEstimator || !mDynProbParams.enabled)
+            return;
+        if (mDynProbFrameId == mCurrentFrame.mnId)
+            return;
+
+        if (!mDynProbLogInit)
+        {
+            const char* env_log = std::getenv("YDM_DYNPROB_LOG");
+            if (env_log && std::string(env_log) == "1")
+            {
+                std::string path = "/tmp/ydm_dynprob.log";
+                if (const char* env_path = std::getenv("YDM_DYNPROB_LOG_PATH"))
+                    path = std::string(env_path);
+                mDynProbLog.open(path, std::ios::out | std::ios::app);
+                if (mDynProbLog.is_open())
+                    mDynProbLog << "# frame_id mean_p_dyn min_p_dyn max_p_dyn dropped w_sem w_res w_epi N_sem N_res N_epi F_inliers" << std::endl;
+            }
+            mDynProbLogInit = true;
+        }
+
+        DynamicProbInputs in;
+        in.instance_id_mask = mCurrInstanceIdMask;
+        in.class_ids = mCurrInstanceClassIds;
+        in.class_names = mCurrInstanceClassNames;
+        in.scores = mCurrInstanceScores;
+
+        if (!mCurrResidual.empty() && mCurrResidualFrameId == mCurrentFrame.mnId)
+        {
+            in.residual = mCurrResidual;
+            in.valid_mask = mCurrResidualValidMask;
+            in.out_thr = mCurrResidualThr;
+        }
+
+        if (!mCurrFlowPrevToCurr.empty() && mCurrResidualFrameId == mCurrentFrame.mnId)
+            in.flow_prev_to_cur = mCurrFlowPrevToCurr;
+
+        if (!mPrevDynProbMap.empty())
+            in.prob_prev = mPrevDynProbMap;
+
+        in.prev_gray = mLastImGray;
+        in.cur_gray = mImGray;
+
+        mCurrentFrame.mDynTauDrop = mDynProbParams.tau_drop;
+
+        mpDynProbEstimator->ComputeForFrame(mCurrentFrame, in, &mCurrentFrame.mDynProbMap, &mLastDynProbStats);
+
+        if (!mCurrentFrame.mDynProbMap.empty())
+        {
+            mPrevDynProbMap = mCurrentFrame.mDynProbMap.clone();
+            mDynProbCache.UpdateProbMap(mCurrentFrame.mnId, mPrevDynProbMap);
+        }
+
+        mDynProbFrameId = mCurrentFrame.mnId;
+
+        float pmin = 0.0f, pmax = 0.0f;
+        if (!mCurrentFrame.mvDynProb.empty())
+        {
+            auto mm = std::minmax_element(mCurrentFrame.mvDynProb.begin(), mCurrentFrame.mvDynProb.end());
+            pmin = (mm.first != mCurrentFrame.mvDynProb.end()) ? *mm.first : 0.0f;
+            pmax = (mm.second != mCurrentFrame.mvDynProb.end()) ? *mm.second : 0.0f;
+        }
+
+        std::cout << "[DYNPROB] mean=" << std::fixed << std::setprecision(3) << mLastDynProbStats.mean_p_dyn
+                  << " min=" << pmin
+                  << " max=" << pmax
+                  << " drop=" << mLastDynProbStats.dropped
+                  << " w_sem=" << mLastDynProbStats.w_sem
+                  << " w_res=" << mLastDynProbStats.w_res
+                  << " w_epi=" << mLastDynProbStats.w_epi
+                  << " N_sem=" << mLastDynProbStats.n_sem
+                  << " N_res=" << mLastDynProbStats.n_res
+                  << " N_epi=" << mLastDynProbStats.n_epi
+                  << " F_inliers=" << mLastDynProbStats.f_inliers
+                  << std::endl;
+
+        if (mDynProbLog.is_open())
+        {
+            mDynProbLog << mCurrentFrame.mnId << " "
+                        << std::fixed << std::setprecision(6)
+                        << mLastDynProbStats.mean_p_dyn << " "
+                        << pmin << " "
+                        << pmax << " "
+                        << mLastDynProbStats.dropped << " "
+                        << mLastDynProbStats.w_sem << " "
+                        << mLastDynProbStats.w_res << " "
+                        << mLastDynProbStats.w_epi << " "
+                        << mLastDynProbStats.n_sem << " "
+                        << mLastDynProbStats.n_res << " "
+                        << mLastDynProbStats.n_epi << " "
+                        << mLastDynProbStats.f_inliers << std::endl;
+        }
     }
 
     bool Tracking::ParseCamParamFile(cv::FileStorage &fSettings)
@@ -1581,6 +1688,15 @@ namespace ORB_SLAM3
     Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, const double &timestamp, string filename)
     {
             // ═══════════════════════════════════════════════════════════════
+            // YDM: Start Frame Timing
+            // ═══════════════════════════════════════════════════════════════
+            StartFrameTiming();
+            auto frame_timer = [](std::chrono::steady_clock::time_point start) {
+                auto end = std::chrono::steady_clock::now();
+                return std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(end - start).count();
+            };
+            
+            // ═══════════════════════════════════════════════════════════════
             // TIMING: Track Complete Frame
             // ═══════════════════════════════════════════════════════════════
             auto t_frame_total_start = std::chrono::high_resolution_clock::now();
@@ -1652,12 +1768,11 @@ namespace ORB_SLAM3
         std::future<void> f_yolo;
         bool yolo_async = false;
         std::chrono::steady_clock::time_point yolo_t0;
-        if (ydm_pipe_profile)
-            yolo_t0 = std::chrono::steady_clock::now();
         if (mpDetector)
         {
             cv::Mat yoloInput = imRGB.clone();
             yolo_async = true;
+            yolo_t0 = std::chrono::steady_clock::now();
             f_yolo = std::async(std::launch::async, [&, yoloInput]() mutable {
                 mpDetector->GetImage(yoloInput);
                 // Always run YOLO every frame.
@@ -1706,18 +1821,38 @@ namespace ORB_SLAM3
         else if (mSensor == System::IMU_RGBD)
             mCurrentFrame = Frame(mImGray, imDepth, timestamp, mpORBextractorLeft, mpORBVocabulary, mK, mDistCoef, mbf, mThDepth, mpCamera, &mLastFrame, *mpImuCalib);
 
+        // YDM: Always record ORB extraction time (use frame construction time as proxy)
+        double orb_time_ms = 0.0;
+#ifdef REGISTER_TIMES
+        orb_time_ms = mCurrentFrame.mTimeORB_Ext;
+#endif
+        RecordORBTime(orb_time_ms);
+        
         if (yolo_async)
         {
             f_yolo.get();
+            const auto t1 = std::chrono::steady_clock::now();
+            ydm_ms_yolo = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+                t1 - yolo_t0).count();
+            
+            // YDM: Record YOLO time
+            RecordYoloTime(ydm_ms_yolo);
+            
             if (ydm_pipe_profile)
             {
-                const auto t1 = std::chrono::steady_clock::now();
                 ydm_ms_yolo = ydm_pipe_ms_since(yolo_t0, t1);
             }
 
-            // Cache instance-level outputs for DIO-SLAM style logic
             mCurrInstanceIdMask = mpDetector->mInstanceIdMask.empty() ? cv::Mat() : mpDetector->mInstanceIdMask.clone();
             mCurrInstanceClassNames = mpDetector->mvInstanceClassNames;
+            mCurrInstanceClassIds = mpDetector->mvInstanceClassIds;
+            mCurrInstanceScores = mpDetector->mvInstanceScores;
+
+            // Update async cache (semantic)
+            mDynProbCache.UpdateSemantic(mCurrentFrame.mnId,
+                                         mCurrInstanceIdMask,
+                                         mCurrInstanceClassIds,
+                                         mCurrInstanceScores);
 
             // Persist results beyond this function call (mpDetector outputs are cleared later).
             mpORBextractorLeft->mvDynamicMask = mpDetector->mvDynamicMask;
@@ -1736,6 +1871,8 @@ namespace ORB_SLAM3
             ydm_ms_frame = ydm_pipe_ms_since(ydm_pipe_t, t1);
             ydm_pipe_t = t1;
         }
+        
+        // Note: ORB time already recorded after Frame construction
 
         // DIO-SLAM-style pruning is applied inside TrackWithMotionModel() after pose prediction.
 
@@ -1780,6 +1917,9 @@ namespace ORB_SLAM3
                           << std::endl;
             }
         }
+        
+        // YDM: End frame timing and print stats every 10 frames
+        EndFrameTiming();
 
         return mCurrentFrame.GetPose();
     }
@@ -2445,6 +2585,8 @@ namespace ORB_SLAM3
                         const auto t_local1 = std::chrono::steady_clock::now();
                         ydm_ms_local = ydm_pipe_ms_since(t_local0, t_local1);
                     }
+                    // YDM: Record TrackLocalMap time
+                    RecordTrackTime(ydm_ms_local);
                 }
                 if (!bOK)
                     cout << "Fail to track local map!" << endl;
@@ -2464,6 +2606,8 @@ namespace ORB_SLAM3
                         const auto t_local1 = std::chrono::steady_clock::now();
                         ydm_ms_local = ydm_pipe_ms_since(t_local0, t_local1);
                     }
+                    // YDM: Record TrackLocalMap time
+                    RecordTrackTime(ydm_ms_local);
                 }
             }
 
@@ -3398,6 +3542,8 @@ namespace ORB_SLAM3
 
             if (needResidual)
             {
+                auto flownet_start = std::chrono::steady_clock::now();  // Start timing here
+                
                 ResidualFrameState prev_state;
                 bool has_prev = false;
                 if (t_id >= static_cast<long unsigned int>(residual_stride))
@@ -3482,6 +3628,15 @@ namespace ORB_SLAM3
                     }
                 }
 
+                // Record FlowNet time after FlowNet computation
+                if (has_prev && okResidual)
+                {
+                    auto flownet_end = std::chrono::steady_clock::now();
+                    double flownet_ms_measured = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+                        flownet_end - flownet_start).count();
+                    RecordFlowNetTime(flownet_ms_measured);
+                }
+
                 if (ydm_pipe_profile)
                 {
                     const auto t1 = std::chrono::steady_clock::now();
@@ -3497,6 +3652,13 @@ namespace ORB_SLAM3
                     mCurrResidualMotionMask = motionMask;
                     mCurrResidualThr = thr;
                     mCurrResidualFrameId = mCurrentFrame.mnId;
+
+                    // Update async cache (flow/residual)
+                    mDynProbCache.UpdateFlow(mCurrentFrame.mnId,
+                                             mCurrFlowPrevToCurr,
+                                             mCurrResidual,
+                                             mCurrResidualValidMask,
+                                             mCurrResidualThr);
 
                     mResidualCache.valid = true;
                     mResidualCache.frame_id = t_id;
@@ -3602,9 +3764,18 @@ namespace ORB_SLAM3
                           << std::endl;
             }
 
+            if (mCurrentFrame.N > 0)
+                ComputeDynamicProbabilities();
+
             if (okResidual || (!mReusedMotionMask.empty()))
             {
+                auto verify_start = std::chrono::steady_clock::now();
                 VerifyAndPruneFeatures();
+                auto verify_end = std::chrono::steady_clock::now();
+                double verify_ms_measured = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+                    verify_end - verify_start).count();
+                RecordVerifyTime(verify_ms_measured);
+                
                 if (ydm_pipe_profile)
                 {
                     const auto t1 = std::chrono::steady_clock::now();
@@ -4334,6 +4505,7 @@ namespace ORB_SLAM3
                     }
                 }
             }
+
         }
         else
         {
@@ -5284,6 +5456,13 @@ void Tracking::VerifyAndPruneFeatures() {
     }
 
     cv::Mat refined_mask = cv::Mat::zeros(depth_for_mask.size(), CV_8UC1);
+    int kForceYoloOnlyFrames = 10;
+    if (const char* env = std::getenv("YDM_FORCE_YOLO_ONLY_FRAMES"))
+    {
+        try { kForceYoloOnlyFrames = std::max(0, std::stoi(std::string(env))); }
+        catch (...) { kForceYoloOnlyFrames = 10; }
+    }
+    const bool force_yolo_only = (kForceYoloOnlyFrames > 0 && mCurrentFrame.mnId < kForceYoloOnlyFrames);
     struct OverlapStats
     {
         double sum = 0.0;
@@ -5292,9 +5471,16 @@ void Tracking::VerifyAndPruneFeatures() {
         int count = 0;
     };
     std::unordered_map<std::string, OverlapStats> overlap_by_class;
-    if (has_motion_mask && !yolo_mask.empty())
+    if (force_yolo_only)
     {
-        #pragma omp parallel for if(mpORBextractorLeft->mvDynamicArea.size() > 2)
+        if (!yolo_mask.empty())
+            refined_mask = yolo_mask.clone();
+    }
+    else if (has_motion_mask && !yolo_mask.empty())
+    {
+        // YDM: Parallelize instance processing with OpenMP
+        // Enable parallel execution if we have more than 2 instances
+        #pragma omp parallel for schedule(dynamic) if(mpORBextractorLeft->mvDynamicArea.size() > 2)
         for (size_t k = 0; k < mpORBextractorLeft->mvDynamicArea.size(); ++k)
         {
             cv::Rect safe = mpORBextractorLeft->mvDynamicArea[k] &
@@ -5502,6 +5688,59 @@ void Tracking::VerifyAndPruneFeatures() {
     const double ydm_ms_mask_save = ydm_ms_since(ydm_t, ydm_t_mask_save);
     ydm_t = ydm_t_mask_save;
 
+    // Optional: mean dynamic probability inside refined mask
+    if (std::getenv("YDM_DYNPROB_MASK_STATS") && std::string(std::getenv("YDM_DYNPROB_MASK_STATS")) == "1")
+    {
+        double sum_p = 0.0;
+        int count_p = 0;
+
+        if (!mCurrentFrame.mDynProbMap.empty() && mCurrentFrame.mDynProbMap.type() == CV_32FC1)
+        {
+            cv::Mat prob = mCurrentFrame.mDynProbMap;
+            if (prob.size() != refined_mask.size())
+                cv::resize(prob, prob, refined_mask.size(), 0, 0, cv::INTER_LINEAR);
+
+            for (int y = 0; y < refined_mask.rows; ++y)
+            {
+                const uchar* mptr = refined_mask.ptr<uchar>(y);
+                const float* pptr = prob.ptr<float>(y);
+                for (int x = 0; x < refined_mask.cols; ++x)
+                {
+                    if (mptr[x] > 0)
+                    {
+                        sum_p += static_cast<double>(pptr[x]);
+                        count_p++;
+                    }
+                }
+            }
+        }
+        else
+        {
+            for (size_t i = 0; i < mCurrentFrame.mvKeysUn.size(); ++i)
+            {
+                const cv::Point2f &pt = mCurrentFrame.mvKeysUn[i].pt;
+                const int x = cvRound(pt.x);
+                const int y = cvRound(pt.y);
+                if (x < 0 || y < 0 || x >= refined_mask.cols || y >= refined_mask.rows)
+                    continue;
+                if (refined_mask.at<uchar>(y, x) > 0)
+                {
+                    if (i < mCurrentFrame.mvDynProb.size())
+                    {
+                        sum_p += static_cast<double>(mCurrentFrame.mvDynProb[i]);
+                        count_p++;
+                    }
+                }
+            }
+        }
+
+        const double mean_p = (count_p > 0) ? (sum_p / static_cast<double>(count_p)) : 0.0;
+        std::cout << "[DYNPROB][MASK] F=" << mCurrentFrame.mnId
+                  << " mean=" << std::fixed << std::setprecision(3) << mean_p
+                  << " n=" << count_p
+                  << std::endl;
+    }
+
 
     // Step C: 遍历特征点进行剔除 (使用更新后的 Mask)
     int nPrunedMask = 0;
@@ -5672,6 +5911,8 @@ void Tracking::VerifyAndPruneFeatures() {
             const cv::Mat residual_motion_copy = (has_residual_cache && !mCurrResidualMotionMask.empty()) ? mCurrResidualMotionMask.clone() : cv::Mat();
             const cv::Mat flow_copy = (has_residual_cache && !mCurrFlowPrevToCurr.empty()) ? mCurrFlowPrevToCurr.clone() : cv::Mat();
             const cv::Mat gray_copy = mImGray.empty() ? cv::Mat() : mImGray.clone();
+            const cv::Mat dyn_prob_copy = mCurrentFrame.mDynProbMap.empty() ? cv::Mat() : mCurrentFrame.mDynProbMap.clone();
+            const auto dyn_prob_feats_copy = mCurrentFrame.mvDynProb;
             const auto keys_copy = mCurrentFrame.mvKeysUn;
             const auto outliers_copy = mCurrentFrame.mvbOutlier;
             const auto map_points_copy = mCurrentFrame.mvpMapPoints;
@@ -5682,7 +5923,7 @@ void Tracking::VerifyAndPruneFeatures() {
             auto *viewer_ptr = mpViewer;
 
             std::thread([viewer_ptr, yolo_mask_copy, refined_mask_copy, residual_copy, residual_motion_copy, flow_copy,
-                         gray_copy, keys_copy, outliers_copy, map_points_copy, frame_id_copy, has_residual_cache_copy,
+                         gray_copy, dyn_prob_copy, dyn_prob_feats_copy, keys_copy, outliers_copy, map_points_copy, frame_id_copy, has_residual_cache_copy,
                          residual_max_copy, flow_max_copy]() mutable {
                 if (!viewer_ptr)
                     return;
@@ -5719,22 +5960,43 @@ void Tracking::VerifyAndPruneFeatures() {
                     refinedVis = cv::Mat::zeros(targetSize, CV_8UC3);
                 }
 
-                // 3) Residual heatmap (pseudocolor from mCurrResidual)
-                cv::Mat residualVis;
-                if (has_residual_cache_copy && !residual_copy.empty())
+                // 3) Current frame + keypoints colored by dynamic probability
+                cv::Mat dynProbVis;
+                if (!gray_copy.empty())
                 {
-                    cv::Mat res_resized = residual_copy;
-                    if (residual_copy.size() != targetSize)
-                        cv::resize(residual_copy, res_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                    cv::Mat gray_resized = gray_copy;
+                    if (gray_copy.size() != targetSize)
+                        cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
 
-                    // Normalize to [0, 255] using configurable max
-                    cv::Mat res_norm;
-                    res_resized.convertTo(res_norm, CV_8UC1, 255.0 / residual_max_copy, 0);
-                    cv::applyColorMap(res_norm, residualVis, cv::COLORMAP_JET);
+                    cv::Mat base_bgr;
+                    cv::cvtColor(gray_resized, base_bgr, cv::COLOR_GRAY2BGR);
+
+                    dynProbVis = base_bgr;
+
+                    // Draw keypoints on dynProbVis (colored by dynamic probability)
+                    const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(gray_copy.cols);
+                    const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(gray_copy.rows);
+
+                    for (size_t i = 0; i < keys_copy.size(); ++i)
+                    {
+                        const cv::KeyPoint& kp = keys_copy[i];
+                        cv::Point2f pt(kp.pt.x * scale_x, kp.pt.y * scale_y);
+
+                        float p_dyn = 0.5f;
+                        if (i < dyn_prob_feats_copy.size())
+                            p_dyn = dyn_prob_feats_copy[i];
+                        p_dyn = std::max(0.0f, std::min(1.0f, p_dyn));
+
+                        // Color: blue (static) -> red (dynamic)
+                        const int r = static_cast<int>(255.0f * p_dyn);
+                        const int b = static_cast<int>(255.0f * (1.0f - p_dyn));
+                        const cv::Scalar color(b, 0, r);
+                        cv::circle(dynProbVis, pt, 2, color, -1);
+                    }
                 }
                 else
                 {
-                    residualVis = cv::Mat::zeros(targetSize, CV_8UC3);
+                    dynProbVis = cv::Mat::zeros(targetSize, CV_8UC3);
                 }
 
                 // 4) Refined motion mask (binary -> pseudocolor)
@@ -5836,7 +6098,7 @@ void Tracking::VerifyAndPruneFeatures() {
                     std::unique_lock<std::mutex> lock(viewer_ptr->mMutexPAFinsh);
                     viewer_ptr->mDebugRawYoloMask = rawYoloVis.clone();
                     viewer_ptr->mDebugRefinedMask = refinedVis.clone();
-                    viewer_ptr->mDebugResidual = residualVis.clone();
+                    viewer_ptr->mDebugResidual = dynProbVis.clone();
                     viewer_ptr->mDebugRefinedMotionMask = refinedMotionVis.clone();
                     viewer_ptr->mDebugRawFlow = rawFlowVis.clone();
                     viewer_ptr->mDebugCurrentFrame = currentFrameVis.clone();
@@ -6095,6 +6357,109 @@ void Tracking::CheckFlowConsistency()
                   << nOutliers << " total outliers, max_diff=" << max_diff
                   << ", bg_flow=(" << median_u << "," << median_v << ")" << std::endl;
     }
+}
+
+// ========== YDM Performance Profiling Implementation ==========
+
+void Tracking::PerformanceStats::AddSample(double yolo, double orb, double flownet, 
+                                          double verify, double pose, double track, double total) {
+    yolo_window.push_back(yolo);
+    orb_window.push_back(orb);
+    flownet_window.push_back(flownet);
+    verify_window.push_back(verify);
+    pose_window.push_back(pose);
+    track_window.push_back(track);
+    total_window.push_back(total);
+    
+    if (yolo_window.size() > WINDOW_SIZE) yolo_window.pop_front();
+    if (orb_window.size() > WINDOW_SIZE) orb_window.pop_front();
+    if (flownet_window.size() > WINDOW_SIZE) flownet_window.pop_front();
+    if (verify_window.size() > WINDOW_SIZE) verify_window.pop_front();
+    if (pose_window.size() > WINDOW_SIZE) pose_window.pop_front();
+    if (track_window.size() > WINDOW_SIZE) track_window.pop_front();
+    if (total_window.size() > WINDOW_SIZE) total_window.pop_front();
+    
+    frame_count++;
+}
+
+double Tracking::PerformanceStats::GetAverage(const std::deque<double>& window) {
+    if (window.empty()) return 0.0;
+    double sum = 0.0;
+    for (double v : window) sum += v;
+    return sum / window.size();
+}
+
+void Tracking::PerformanceStats::PrintStats() {
+    if (frame_count % WINDOW_SIZE != 0) return;
+    
+    std::cout << "\n========== Performance Stats (Last " << WINDOW_SIZE << " frames) ==========\n";
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "YOLO:          " << std::setw(6) << GetAverage(yolo_window) << " ms\n";
+    std::cout << "ORB Extract:   " << std::setw(6) << GetAverage(orb_window) << " ms\n";
+    std::cout << "FlowNet:       " << std::setw(6) << GetAverage(flownet_window) << " ms\n";
+    std::cout << "Verify&Prune:  " << std::setw(6) << GetAverage(verify_window) << " ms\n";
+    std::cout << "Pose Predict:  " << std::setw(6) << GetAverage(pose_window) << " ms\n";
+    std::cout << "Track LocalMap:" << std::setw(6) << GetAverage(track_window) << " ms\n";
+    std::cout << "----------------------------------------\n";
+    std::cout << "TOTAL:         " << std::setw(6) << GetAverage(total_window) << " ms";
+    double fps = 1000.0 / GetAverage(total_window);
+    std::cout << "  (" << std::setw(5) << fps << " FPS)\n";
+    std::cout << "================================================\n\n";
+}
+
+void Tracking::StartFrameTiming() {
+    mFrameStartTime = std::chrono::steady_clock::now();
+    // Reset per-frame stats to avoid carrying stale values
+    mPerfStats.yolo_ms = 0.0;
+    mPerfStats.orb_extract_ms = 0.0;
+    mPerfStats.flownet_ms = 0.0;
+    mPerfStats.verify_prune_ms = 0.0;
+    mPerfStats.pose_predict_ms = 0.0;
+    mPerfStats.track_localmap_ms = 0.0;
+    mPerfStats.total_frame_ms = 0.0;
+}
+
+void Tracking::RecordYoloTime(double ms) {
+    mPerfStats.yolo_ms = ms;
+}
+
+void Tracking::RecordORBTime(double ms) {
+    mPerfStats.orb_extract_ms = ms;
+}
+
+void Tracking::RecordFlowNetTime(double ms) {
+    mPerfStats.flownet_ms = ms;
+}
+
+void Tracking::RecordVerifyTime(double ms) {
+    mPerfStats.verify_prune_ms = ms;
+}
+
+void Tracking::RecordPoseTime(double ms) {
+    mPerfStats.pose_predict_ms = ms;
+}
+
+void Tracking::RecordTrackTime(double ms) {
+    mPerfStats.track_localmap_ms = ms;
+}
+
+void Tracking::EndFrameTiming() {
+    auto now = std::chrono::steady_clock::now();
+    double total_ms = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+        now - mFrameStartTime).count();
+    
+    mPerfStats.total_frame_ms = total_ms;
+    mPerfStats.AddSample(
+        mPerfStats.yolo_ms,
+        mPerfStats.orb_extract_ms,
+        mPerfStats.flownet_ms,
+        mPerfStats.verify_prune_ms,
+        mPerfStats.pose_predict_ms,
+        mPerfStats.track_localmap_ms,
+        total_ms
+    );
+    
+    mPerfStats.PrintStats();
 }
 
 } // namespace ORB_SLAM3

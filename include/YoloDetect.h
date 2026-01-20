@@ -39,6 +39,10 @@ public:
     cv::Mat mInstanceIdMask;
     // mvInstanceClassNames: size N, index (id-1) -> class name
     std::vector<std::string> mvInstanceClassNames;
+    // mvInstanceClassIds: size N, index (id-1) -> class id
+    std::vector<int> mvInstanceClassIds;
+    // mvInstanceScores: size N, index (id-1) -> confidence score
+    std::vector<float> mvInstanceScores;
 
     // map for detection and mask together
     map<string, vector<cv::Rect2i>> mmDetectMap;
