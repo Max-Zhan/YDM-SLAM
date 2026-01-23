@@ -9,8 +9,8 @@
 
   <arg name="cmd_vel_topic" default="/cmd_vel" />
   <arg name="global_frame" default="map" />
-  <arg name="local_global_frame" default="map" />
-  <arg name="robot_base_frame" default="camera" />
+  <arg name="local_global_frame" default="odom" />
+  <arg name="robot_base_frame" default="base_footprint" />
 
   <node pkg="move_base" type="move_base" name="move_base" output="screen" respawn="false">
     <!-- Load params into /move_base/* so costmap_2d + planners actually see them -->

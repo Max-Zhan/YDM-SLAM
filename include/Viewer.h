@@ -78,6 +78,11 @@ public:
     cv::Mat mDebugRefinedMotionMask; // Iteratively refined motion mask (BGR, pseudocolor)
     cv::Mat mDebugRawFlow;           // Raw optical flow magnitude (BGR, pseudocolor)
     cv::Mat mDebugCurrentFrame;      // Current frame RGB with keypoints overlay (BGR)
+        // Quad-view overlays (raw image + debug info)
+        cv::Mat mDebugOverlayYolo;        // Raw image + YOLO mask + labels
+        cv::Mat mDebugOverlayMotion;      // Raw image + motion mask
+        cv::Mat mDebugOverlayEpi;         // Raw image + epipolar error coloring
+        cv::Mat mDebugOverlayDynPts;      // Raw image + dyn-prob colored keypoints
     bool mbDebugDataReady = false;
     int mnDebugFrameId = 0;
 

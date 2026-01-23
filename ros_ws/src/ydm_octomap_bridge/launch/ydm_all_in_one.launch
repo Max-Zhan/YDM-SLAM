@@ -2,7 +2,7 @@
   <!-- One-shot bringup: OctoMap + move_base demo + RViz -->
 
   <arg name="frame_id" default="map" />
-  <arg name="robot_base_frame" default="camera" />
+  <arg name="robot_base_frame" default="base_footprint" />
 
   <!-- OctoMap settings -->
   <arg name="octomap_resolution" default="0.10" />
@@ -12,6 +12,34 @@
 
   <!-- move_base settings -->
   <arg name="cmd_vel_topic" default="/cmd_vel" />
+
+  <!-- TF Tree Structure for Gazebo TurtleBot:
+       YDM-SLAM publishes:     map -> camera (when tracking)
+       Gazebo publishes:       odom -> base_footprint -> base_link (dynamic)
+       We need to bridge:      
+         1. base_footprint -> camera (camera mount on robot)
+         2. map -> odom (since SLAM provides global localization)
+       
+       Final tree:
+       map (SLAM global)
+        ├─ camera (YDM-SLAM dynamic)
+        └─ odom (static, map=odom when using SLAM)
+            └─ base_footprint (Gazebo dynamic)
+                ├─ base_link (static)
+                └─ camera (static mount)
+  -->
+  
+  <!-- 1. map -> odom (static, assuming no odom drift since we use SLAM) -->
+  <node pkg="tf" type="static_transform_publisher" name="map_to_odom"
+        args="0 0 0 0 0 0 map odom 100" />
+  
+  <!-- 2. base_footprint -> camera (camera mounted on robot) -->
+  <!-- Adjust x/y/z/roll/pitch/yaw based on actual camera mounting position -->
+  <!-- Default: 10cm forward, 20cm up, facing forward -->
+  <node pkg="tf" type="static_transform_publisher" name="base_footprint_to_camera"
+        args="0.1 0 0.2 0 0 0 base_footprint camera 100" />
+  
+  <!-- Note: base_footprint -> base_link is published by Gazebo/URDF -->
 
   <!-- Start OctoMap from YDM clouds -->
   <include file="$(find ydm_octomap_bridge)/launch/octomap_from_ydm.launch">
@@ -26,7 +54,7 @@
   <include file="$(find ydm_move_base_demo)/launch/move_base_ydm_demo.launch">
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)" />
     <arg name="global_frame" value="$(arg frame_id)" />
-    <arg name="local_global_frame" value="$(arg frame_id)" />
+    <arg name="local_global_frame" value="odom" />
     <arg name="robot_base_frame" value="$(arg robot_base_frame)" />
   </include>
 

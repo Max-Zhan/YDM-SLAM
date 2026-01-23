@@ -26,11 +26,26 @@
 #include "Thirdparty/DBoW2/DBoW2/FeatureVector.h"
 
 #include<stdint-gcc.h>
+#include <cstdlib>
+#include <string>
 
 using namespace std;
 
 namespace ORB_SLAM3
 {
+
+    static inline bool DynHardCullingEnabled()
+    {
+        static bool checked = false;
+        static bool hard = false;
+        if (!checked)
+        {
+            checked = true;
+            const char* env = std::getenv("YDM_DYN_CULL_MODE");
+            hard = (env && std::string(env) == "hard");
+        }
+        return hard;
+    }
 
     const int ORBmatcher::TH_HIGH = 100;
     const int ORBmatcher::TH_LOW = 50;
@@ -85,7 +100,7 @@ namespace ORB_SLAM3
                     {
                         const size_t idx = *vit;
 
-                        if (F.IsDynOutlier(idx))
+                        if (DynHardCullingEnabled() && F.IsDynOutlier(idx))
                             continue;
 
                         if(F.mvpMapPoints[idx])

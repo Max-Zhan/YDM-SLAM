@@ -55,6 +55,47 @@ using namespace std;
 namespace ORB_SLAM3
 {
 
+    static int YdmObsStride()
+    {
+        static bool sInit = false;
+        static int sStride = 5;
+        if (!sInit)
+        {
+            sInit = true;
+            if (const char* env = std::getenv("YDM_OBS_STRIDE"))
+            {
+                try { sStride = std::stoi(std::string(env)); } catch (...) { sStride = 5; }
+            }
+            if (sStride < 1) sStride = 1;
+        }
+        return sStride;
+    }
+
+    static int YdmObsWarmupFrames()
+    {
+        static bool sInit = false;
+        static int sWarmup = 0;
+        if (!sInit)
+        {
+            sInit = true;
+            if (const char* env = std::getenv("YDM_OBS_WARMUP_FRAMES"))
+            {
+                try { sWarmup = std::stoi(std::string(env)); } catch (...) { sWarmup = 0; }
+            }
+            if (sWarmup < 0) sWarmup = 0;
+        }
+        return sWarmup;
+    }
+
+    static bool YdmObsNeed(long unsigned int frame_id)
+    {
+        const int warmup = YdmObsWarmupFrames();
+        if (warmup > 0 && frame_id < static_cast<long unsigned int>(warmup))
+            return true;
+        const int stride = YdmObsStride();
+        return (static_cast<int>(frame_id) % stride == 0);
+    }
+
     Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL))
     {
         // Load camera parameters from settings file
@@ -105,6 +146,15 @@ namespace ORB_SLAM3
 
             // Dynamic probability defaults when Settings object is not provided
             mDynProbParams = DynamicProbParams();
+            if (const char* env = std::getenv("YDM_DYNPROB_TAU_DROP"))
+            {
+                try
+                {
+                    const float v = std::stof(std::string(env));
+                    if (std::isfinite(v)) mDynProbParams.tau_drop = std::max(0.0f, std::min(1.0f, v));
+                }
+                catch (...) {}
+            }
             mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
             MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
             MapPoint::SetDynWMin(mDynProbParams.w_min);
@@ -582,6 +632,15 @@ namespace ORB_SLAM3
 
         // Dynamic probability parameters
         mDynProbParams = settings->dynamicProbParams();
+        if (const char* env = std::getenv("YDM_DYNPROB_TAU_DROP"))
+        {
+            try
+            {
+                const float v = std::stof(std::string(env));
+                if (std::isfinite(v)) mDynProbParams.tau_drop = std::max(0.0f, std::min(1.0f, v));
+            }
+            catch (...) {}
+        }
         mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
         MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
         MapPoint::SetDynWMin(mDynProbParams.w_min);
@@ -693,31 +752,75 @@ namespace ORB_SLAM3
             mDynProbLogInit = true;
         }
 
-        DynamicProbInputs in;
-        in.instance_id_mask = mCurrInstanceIdMask;
-        in.class_ids = mCurrInstanceClassIds;
-        in.class_names = mCurrInstanceClassNames;
-        in.scores = mCurrInstanceScores;
+        const bool needYolo = YdmObsNeed(mCurrentFrame.mnId);
+        const bool needFlow = YdmObsNeed(mCurrentFrame.mnId);
+        const bool needEpi = YdmObsNeed(mCurrentFrame.mnId);
 
-        if (!mCurrResidual.empty() && mCurrResidualFrameId == mCurrentFrame.mnId)
+        DynamicProbInputs in;
+        if (needYolo)
         {
-            in.residual = mCurrResidual;
-            in.valid_mask = mCurrResidualValidMask;
-            in.out_thr = mCurrResidualThr;
+            in.instance_id_mask = mCurrInstanceIdMask;
+            in.class_ids = mCurrInstanceClassIds;
+            in.class_names = mCurrInstanceClassNames;
+            in.scores = mCurrInstanceScores;
+        }
+        else
+        {
+            in.instance_id_mask = cv::Mat();
+            in.class_ids.clear();
+            in.class_names.clear();
+            in.scores.clear();
         }
 
-        if (!mCurrFlowPrevToCurr.empty() && mCurrResidualFrameId == mCurrentFrame.mnId)
-            in.flow_prev_to_cur = mCurrFlowPrevToCurr;
+        if (needFlow && !mCurrResidual.empty())
+        {
+            // Allow using reused/propagated residuals (cache/warp mode) to provide
+            // continuous flow evidence for dynamic probability, as long as sizes match.
+            if (mCurrResidual.size() == mImGray.size() && mCurrResidual.type() == CV_32FC1)
+            {
+                in.residual = mCurrResidual;
+                in.out_thr = mCurrResidualThr;
+                if (!mCurrResidualValidMask.empty() &&
+                    mCurrResidualValidMask.size() == mImGray.size() &&
+                    mCurrResidualValidMask.type() == CV_8UC1)
+                {
+                    in.valid_mask = mCurrResidualValidMask;
+                }
+            }
+        }
+
+        if (needFlow && !mCurrFlowPrevToCurr.empty())
+        {
+            if (mCurrFlowPrevToCurr.size() == mImGray.size() && mCurrFlowPrevToCurr.type() == CV_32FC2)
+                in.flow_prev_to_cur = mCurrFlowPrevToCurr;
+        }
 
         if (!mPrevDynProbMap.empty())
             in.prob_prev = mPrevDynProbMap;
 
-        in.prev_gray = mLastImGray;
-        in.cur_gray = mImGray;
+        if (needEpi)
+        {
+            in.prev_gray = mLastImGray;
+            in.cur_gray = mImGray;
+        }
 
         mCurrentFrame.mDynTauDrop = mDynProbParams.tau_drop;
 
         mpDynProbEstimator->ComputeForFrame(mCurrentFrame, in, &mCurrentFrame.mDynProbMap, &mLastDynProbStats);
+        RecordEpiTime(mLastDynProbStats.epi_ms);
+
+        if (mCurrentFrame.mDynProbMap.empty())
+        {
+            if (!in.prob_prev.empty())
+            {
+                mCurrentFrame.mDynProbMap = in.prob_prev.clone();
+                DynamicProbEstimator::DecayProbability(mCurrentFrame.mDynProbMap, mDynProbParams.warp_decay);
+            }
+            else if (!mImGray.empty())
+            {
+                mCurrentFrame.mDynProbMap = cv::Mat(mImGray.size(), CV_32FC1, cv::Scalar(0.5f));
+            }
+        }
 
         if (!mCurrentFrame.mDynProbMap.empty())
         {
@@ -1770,14 +1873,22 @@ namespace ORB_SLAM3
         std::chrono::steady_clock::time_point yolo_t0;
         if (mpDetector)
         {
+            const long unsigned int cur_id = mLastFrame.mnId + 1;
+            const bool needObs = YdmObsNeed(cur_id);
             cv::Mat yoloInput = imRGB.clone();
-            yolo_async = true;
-            yolo_t0 = std::chrono::steady_clock::now();
-            f_yolo = std::async(std::launch::async, [&, yoloInput]() mutable {
-                mpDetector->GetImage(yoloInput);
-                // Always run YOLO every frame.
-                mpDetector->Detect();
-            });
+            if (needObs)
+            {
+                yolo_async = true;
+                yolo_t0 = std::chrono::steady_clock::now();
+                f_yolo = std::async(std::launch::async, [&, yoloInput]() mutable {
+                    mpDetector->GetImage(yoloInput);
+                    mpDetector->Detect();
+                });
+            }
+            else
+            {
+                // Non-stride frames: skip YOLO inference but keep last masks for visualization.
+            }
         }
 
         // 灰度转换
@@ -3471,13 +3582,12 @@ namespace ORB_SLAM3
             !mImGray.empty() && !mCurrDepthMeters.empty())
         {
             const bool ydm_debug_sched = (std::getenv("YDM_DEBUG_SCHED") && std::string(std::getenv("YDM_DEBUG_SCHED")) == "1");
+            const long unsigned int t_id = mCurrentFrame.mnId;
 
-            int residual_stride = 3;
-            if (const char* env = std::getenv("YDM_RESIDUAL_STRIDE"))
-            {
-                try { residual_stride = std::stoi(std::string(env)); } catch (...) { residual_stride = 3; }
-            }
-            if (residual_stride < 1) residual_stride = 1;
+            int residual_stride = YdmObsStride();
+            const int warmup = YdmObsWarmupFrames();
+            if (warmup > 0 && t_id < static_cast<long unsigned int>(warmup))
+                residual_stride = 1;
 
             int max_reuse = std::max(0, residual_stride - 1);
             if (const char* env = std::getenv("YDM_RESIDUAL_MAX_REUSE"))
@@ -3491,7 +3601,6 @@ namespace ORB_SLAM3
             const bool enable_warp_reuse = (std::getenv("YDM_RESIDUAL_WARP_REUSE") &&
                                             std::string(std::getenv("YDM_RESIDUAL_WARP_REUSE")) == "1");
 
-            const long unsigned int t_id = mCurrentFrame.mnId;
             const int cache_age = (mResidualCache.valid && t_id >= mResidualCache.frame_id)
                                       ? static_cast<int>(t_id - mResidualCache.frame_id)
                                       : 999999;
@@ -3767,21 +3876,20 @@ namespace ORB_SLAM3
             if (mCurrentFrame.N > 0)
                 ComputeDynamicProbabilities();
 
-            if (okResidual || (!mReusedMotionMask.empty()))
+            // Always call VerifyAndPruneFeatures for debug data generation
+            // In soft mode, it won't actually prune features, but will generate debug overlays
+            auto verify_start = std::chrono::steady_clock::now();
+            VerifyAndPruneFeatures();
+            auto verify_end = std::chrono::steady_clock::now();
+            double verify_ms_measured = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+                verify_end - verify_start).count();
+            RecordVerifyTime(verify_ms_measured);
+            
+            if (ydm_pipe_profile)
             {
-                auto verify_start = std::chrono::steady_clock::now();
-                VerifyAndPruneFeatures();
-                auto verify_end = std::chrono::steady_clock::now();
-                double verify_ms_measured = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
-                    verify_end - verify_start).count();
-                RecordVerifyTime(verify_ms_measured);
-                
-                if (ydm_pipe_profile)
-                {
-                    const auto t1 = std::chrono::steady_clock::now();
-                    ms_verify = ms_since(t, t1);
-                    t = t1;
-                }
+                const auto t1 = std::chrono::steady_clock::now();
+                ms_verify = ms_since(t, t1);
+                t = t1;
             }
         }
 
@@ -5342,6 +5450,7 @@ void Tracking::VerifyAndPruneFeatures() {
         if (ydm_profile_every < 1) ydm_profile_every = 1;
     }
     const bool ydm_verbose = (std::getenv("YDM_VERBOSE") && std::string(std::getenv("YDM_VERBOSE")) == "1");
+    const bool ydm_dyn_hard = (std::getenv("YDM_DYN_CULL_MODE") && std::string(std::getenv("YDM_DYN_CULL_MODE")) == "hard");
 
     const auto ydm_t0_all = std::chrono::steady_clock::now();
     auto ydm_t = ydm_t0_all;
@@ -5456,6 +5565,7 @@ void Tracking::VerifyAndPruneFeatures() {
     }
 
     cv::Mat refined_mask = cv::Mat::zeros(depth_for_mask.size(), CV_8UC1);
+    const bool debug_only = (!ydm_dyn_hard) && (std::getenv("YDM_VERIFY_DEBUG_ONLY") && std::string(std::getenv("YDM_VERIFY_DEBUG_ONLY")) == "1");
     int kForceYoloOnlyFrames = 10;
     if (const char* env = std::getenv("YDM_FORCE_YOLO_ONLY_FRAMES"))
     {
@@ -5471,7 +5581,14 @@ void Tracking::VerifyAndPruneFeatures() {
         int count = 0;
     };
     std::unordered_map<std::string, OverlapStats> overlap_by_class;
-    if (force_yolo_only)
+    if (debug_only)
+    {
+        if (!yolo_mask.empty())
+            refined_mask = yolo_mask.clone();
+        else if (has_motion_mask && !motionMaskUsed.empty())
+            refined_mask = motionMaskUsed.clone();
+    }
+    else if (force_yolo_only)
     {
         if (!yolo_mask.empty())
             refined_mask = yolo_mask.clone();
@@ -5568,14 +5685,6 @@ void Tracking::VerifyAndPruneFeatures() {
                 st.min = std::min(st.min, static_cast<double>(ratio));
                 st.max = std::max(st.max, static_cast<double>(ratio));
                 st.count += 1;
-                if (ydm_verbose)
-                {
-                    std::cout << "[YDM][OVERLAP-INS] F=" << mCurrentFrame.mnId
-                              << " id=" << instance_id
-                              << " class=" << cls
-                              << " ratio=" << std::fixed << std::setprecision(3) << ratio
-                              << std::endl;
-                }
             }
             if (ratio > kOverlapRatioTh)
             {
@@ -5589,29 +5698,6 @@ void Tracking::VerifyAndPruneFeatures() {
                     cv::bitwise_or(dst, yolo_roi_clean, dst);
                 }
             }
-        }
-    }
-
-    if (ydm_verbose && !overlap_by_class.empty())
-    {
-        std::vector<std::pair<std::string, OverlapStats>> sorted_stats;
-        sorted_stats.reserve(overlap_by_class.size());
-        for (const auto &kv : overlap_by_class)
-            sorted_stats.push_back(kv);
-        std::sort(sorted_stats.begin(), sorted_stats.end(),
-                  [](const auto &a, const auto &b) { return a.first < b.first; });
-
-        for (const auto &kv : sorted_stats)
-        {
-            const OverlapStats &st = kv.second;
-            const double avg = (st.count > 0) ? (st.sum / static_cast<double>(st.count)) : 0.0;
-            std::cout << "[YDM][OVERLAP] F=" << mCurrentFrame.mnId
-                      << " class=" << kv.first
-                      << " n=" << st.count
-                      << " avg=" << std::fixed << std::setprecision(3) << avg
-                      << " min=" << st.min
-                      << " max=" << st.max
-                      << std::endl;
         }
     }
 
@@ -5751,6 +5837,7 @@ void Tracking::VerifyAndPruneFeatures() {
     bool bSafetyTriggered = false;
 
     // We might need to run this twice if safety mechanism is triggered
+    if (!debug_only)
     for(int attempt=0; attempt<2; attempt++) {
         nPrunedMask = 0;
         nPrunedGeom = 0;
@@ -5795,8 +5882,10 @@ void Tracking::VerifyAndPruneFeatures() {
             }
 
             if (should_prune) {
-                mCurrentFrame.mvbOutlier[i] = true;
-                mCurrentFrame.mvKeys[i].class_id = -99;
+                if (ydm_dyn_hard) {
+                    mCurrentFrame.mvbOutlier[i] = true;
+                    mCurrentFrame.mvKeys[i].class_id = -99;
+                }
                 
                 if(in_mask) nPrunedMask++;
                 else nPrunedGeom++; // Simplified stats
@@ -5830,49 +5919,52 @@ void Tracking::VerifyAndPruneFeatures() {
         if(!bSafetyTriggered) break; // Finished first try successfully
     }
 
-    // Windowed summary (averaged). Printed every N Verify calls.
-    const auto ydm_t_end = std::chrono::steady_clock::now();
-    const double ydm_ms_prune = ydm_ms_since(ydm_t, ydm_t_end);
-    const double ydm_ms_total = ydm_ms_since(ydm_t0_all, ydm_t_end);
-
-    ydm_verify_calls++;
-    ydm_window_calls++;
-    ydm_sum_depth_ms += ydm_ms_depth;
-    ydm_sum_yolo_union_ms += ydm_ms_yolo_union;
-    ydm_sum_refined_ms += ydm_ms_refined;
-    ydm_sum_box_ms += ydm_ms_box;
-    ydm_sum_mask_save_ms += ydm_ms_mask_save;
-    ydm_sum_prune_ms += ydm_ms_prune;
-    ydm_sum_total_ms += ydm_ms_total;
-
-    if (ydm_profile && ydm_window_calls >= ydm_profile_every)
+    if (!debug_only)
     {
-        const double n = static_cast<double>(ydm_window_calls);
-        const double avg_total = ydm_sum_total_ms / n;
-        const double fps = (avg_total > 1e-9) ? (1000.0 / avg_total) : 0.0;
+        // Windowed summary (averaged). Printed every N Verify calls.
+        const auto ydm_t_end = std::chrono::steady_clock::now();
+        const double ydm_ms_prune = ydm_ms_since(ydm_t, ydm_t_end);
+        const double ydm_ms_total = ydm_ms_since(ydm_t0_all, ydm_t_end);
 
-        std::cout << "[YDM][VERIFY] call=" << std::setw(6) << ydm_verify_calls
-                  << " every=" << ydm_profile_every
-                  << " count=" << ydm_window_calls
-                  << " lastF=" << std::setw(6) << mCurrentFrame.mnId
-                  << " | Depth=" << std::setw(6) << std::fixed << std::setprecision(2) << (ydm_sum_depth_ms / n) << "ms"
-                  << " YoloUnion=" << std::setw(6) << (ydm_sum_yolo_union_ms / n) << "ms"
-                  << " Refined=" << std::setw(6) << (ydm_sum_refined_ms / n) << "ms"
-                  << " Box=" << std::setw(6) << (ydm_sum_box_ms / n) << "ms"
-                  << " MaskSave=" << std::setw(6) << (ydm_sum_mask_save_ms / n) << "ms"
-                  << " Prune=" << std::setw(6) << (ydm_sum_prune_ms / n) << "ms"
-                  << " || TOTAL=" << std::setw(7) << avg_total << "ms"
-                  << " FPS=" << std::setw(6) << std::setprecision(2) << fps
-                  << std::endl;
+        ydm_verify_calls++;
+        ydm_window_calls++;
+        ydm_sum_depth_ms += ydm_ms_depth;
+        ydm_sum_yolo_union_ms += ydm_ms_yolo_union;
+        ydm_sum_refined_ms += ydm_ms_refined;
+        ydm_sum_box_ms += ydm_ms_box;
+        ydm_sum_mask_save_ms += ydm_ms_mask_save;
+        ydm_sum_prune_ms += ydm_ms_prune;
+        ydm_sum_total_ms += ydm_ms_total;
 
-        ydm_window_calls = 0;
-        ydm_sum_depth_ms = 0.0;
-        ydm_sum_yolo_union_ms = 0.0;
-        ydm_sum_refined_ms = 0.0;
-        ydm_sum_box_ms = 0.0;
-        ydm_sum_mask_save_ms = 0.0;
-        ydm_sum_prune_ms = 0.0;
-        ydm_sum_total_ms = 0.0;
+        if (ydm_profile && ydm_window_calls >= ydm_profile_every)
+        {
+            const double n = static_cast<double>(ydm_window_calls);
+            const double avg_total = ydm_sum_total_ms / n;
+            const double fps = (avg_total > 1e-9) ? (1000.0 / avg_total) : 0.0;
+
+            std::cout << "[YDM][VERIFY] call=" << std::setw(6) << ydm_verify_calls
+                      << " every=" << ydm_profile_every
+                      << " count=" << ydm_window_calls
+                      << " lastF=" << std::setw(6) << mCurrentFrame.mnId
+                      << " | Depth=" << std::setw(6) << std::fixed << std::setprecision(2) << (ydm_sum_depth_ms / n) << "ms"
+                      << " YoloUnion=" << std::setw(6) << (ydm_sum_yolo_union_ms / n) << "ms"
+                      << " Refined=" << std::setw(6) << (ydm_sum_refined_ms / n) << "ms"
+                      << " Box=" << std::setw(6) << (ydm_sum_box_ms / n) << "ms"
+                      << " MaskSave=" << std::setw(6) << (ydm_sum_mask_save_ms / n) << "ms"
+                      << " Prune=" << std::setw(6) << (ydm_sum_prune_ms / n) << "ms"
+                      << " || TOTAL=" << std::setw(7) << avg_total << "ms"
+                      << " FPS=" << std::setw(6) << std::setprecision(2) << fps
+                      << std::endl;
+
+            ydm_window_calls = 0;
+            ydm_sum_depth_ms = 0.0;
+            ydm_sum_yolo_union_ms = 0.0;
+            ydm_sum_refined_ms = 0.0;
+            ydm_sum_box_ms = 0.0;
+            ydm_sum_mask_save_ms = 0.0;
+            ydm_sum_prune_ms = 0.0;
+            ydm_sum_total_ms = 0.0;
+        }
     }
 
     // ========== Debug Visualization for Viewer (YDM_VIEW_DEBUG=1) ==========
@@ -5885,10 +5977,15 @@ void Tracking::VerifyAndPruneFeatures() {
         static int sDebugEvery = 3;
         static float sResidualMax = 10.0f;
         static float sFlowMax = 20.0f;
+        static bool sShowSix = false;
+        static bool sShowQuad = true;
         if (!sDebugChecked)
         {
             sDebugChecked = true;
             sDebugEnabled = (std::getenv("YDM_VIEW_DEBUG") && std::string(std::getenv("YDM_VIEW_DEBUG")) == "1");
+            // Debug view toggles
+            sShowSix = (std::getenv("YDM_VIEW_SIX") && std::string(std::getenv("YDM_VIEW_SIX")) == "1");
+            sShowQuad = (std::getenv("YDM_VIEW_QUAD") == nullptr) || (std::string(std::getenv("YDM_VIEW_QUAD")) == "1");
             if (const char* env = std::getenv("YDM_VIEW_DEBUG_EVERY"))
             {
                 try { sDebugEvery = std::max(1, std::stoi(std::string(env))); } catch (...) { sDebugEvery = 3; }
@@ -5905,6 +6002,11 @@ void Tracking::VerifyAndPruneFeatures() {
 
         if (sDebugEnabled && (static_cast<int>(mCurrentFrame.mnId) % sDebugEvery == 0))
         {
+            const bool show_six_copy = sShowSix;
+            const bool show_quad_copy = sShowQuad;
+            if (!show_six_copy && !show_quad_copy)
+                return;
+
             const cv::Mat yolo_mask_copy = yolo_mask.empty() ? cv::Mat() : yolo_mask.clone();
             const cv::Mat refined_mask_copy = refined_mask.empty() ? cv::Mat() : refined_mask.clone();
             const cv::Mat residual_copy = (has_residual_cache && !mCurrResidual.empty()) ? mCurrResidual.clone() : cv::Mat();
@@ -5913,6 +6015,11 @@ void Tracking::VerifyAndPruneFeatures() {
             const cv::Mat gray_copy = mImGray.empty() ? cv::Mat() : mImGray.clone();
             const cv::Mat dyn_prob_copy = mCurrentFrame.mDynProbMap.empty() ? cv::Mat() : mCurrentFrame.mDynProbMap.clone();
             const auto dyn_prob_feats_copy = mCurrentFrame.mvDynProb;
+            const cv::Mat instance_id_copy = mCurrInstanceIdMask.empty() ? cv::Mat() : mCurrInstanceIdMask.clone();
+            const auto inst_classes_copy = mCurrInstanceClassNames;
+            const auto inst_scores_copy = mCurrInstanceScores;
+            const auto inst_boxes_copy = (mpORBextractorLeft ? mpORBextractorLeft->mvDynamicArea : std::vector<cv::Rect2i>());
+            const DynamicProbStats stats_copy = mLastDynProbStats;
             const auto keys_copy = mCurrentFrame.mvKeysUn;
             const auto outliers_copy = mCurrentFrame.mvbOutlier;
             const auto map_points_copy = mCurrentFrame.mvpMapPoints;
@@ -5923,7 +6030,8 @@ void Tracking::VerifyAndPruneFeatures() {
             auto *viewer_ptr = mpViewer;
 
             std::thread([viewer_ptr, yolo_mask_copy, refined_mask_copy, residual_copy, residual_motion_copy, flow_copy,
-                         gray_copy, dyn_prob_copy, dyn_prob_feats_copy, keys_copy, outliers_copy, map_points_copy, frame_id_copy, has_residual_cache_copy,
+                         gray_copy, dyn_prob_copy, dyn_prob_feats_copy, instance_id_copy, inst_classes_copy, inst_scores_copy, inst_boxes_copy,
+                         stats_copy, keys_copy, outliers_copy, map_points_copy, frame_id_copy, has_residual_cache_copy,
                          residual_max_copy, flow_max_copy]() mutable {
                 if (!viewer_ptr)
                     return;
@@ -6096,13 +6204,199 @@ void Tracking::VerifyAndPruneFeatures() {
                 // Push to Viewer under lock
                 {
                     std::unique_lock<std::mutex> lock(viewer_ptr->mMutexPAFinsh);
-                    viewer_ptr->mDebugRawYoloMask = rawYoloVis.clone();
-                    viewer_ptr->mDebugRefinedMask = refinedVis.clone();
-                    viewer_ptr->mDebugResidual = dynProbVis.clone();
-                    viewer_ptr->mDebugRefinedMotionMask = refinedMotionVis.clone();
-                    viewer_ptr->mDebugRawFlow = rawFlowVis.clone();
-                    viewer_ptr->mDebugCurrentFrame = currentFrameVis.clone();
-                    viewer_ptr->mnDebugFrameId = frame_id_copy;
+                    // six-panel buffers are expensive and optional; default is OFF.
+                    if (std::getenv("YDM_VIEW_SIX") && std::string(std::getenv("YDM_VIEW_SIX")) == "1")
+                    {
+                        viewer_ptr->mDebugRawYoloMask = rawYoloVis.clone();
+                        viewer_ptr->mDebugRefinedMask = refinedVis.clone();
+                        viewer_ptr->mDebugResidual = dynProbVis.clone();
+                        viewer_ptr->mDebugRefinedMotionMask = refinedMotionVis.clone();
+                        viewer_ptr->mDebugRawFlow = rawFlowVis.clone();
+                        viewer_ptr->mDebugCurrentFrame = currentFrameVis.clone();
+                        viewer_ptr->mnDebugFrameId = frame_id_copy;
+                    }
+                    
+                    // ========== Generate Quad-View Overlays ==========
+                    // 1) Raw image + YOLO mask + labels
+                    cv::Mat overlayYolo = cv::Mat::zeros(targetSize, CV_8UC3);
+                    if (!gray_copy.empty())
+                    {
+                        cv::Mat gray_resized = gray_copy;
+                        if (gray_copy.size() != targetSize)
+                            cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                        cv::cvtColor(gray_resized, overlayYolo, cv::COLOR_GRAY2BGR);
+                        
+                        // Overlay YOLO mask with transparency
+                        if (!yolo_mask_copy.empty())
+                        {
+                            cv::Mat yolo_resized = yolo_mask_copy;
+                            if (yolo_mask_copy.size() != targetSize)
+                                cv::resize(yolo_mask_copy, yolo_resized, targetSize, 0, 0, cv::INTER_NEAREST);
+                            
+                            for (int y = 0; y < overlayYolo.rows; ++y)
+                            {
+                                const uchar* mptr = yolo_resized.ptr<uchar>(y);
+                                cv::Vec3b* optr = overlayYolo.ptr<cv::Vec3b>(y);
+                                for (int x = 0; x < overlayYolo.cols; ++x)
+                                {
+                                    if (mptr[x] > 0)
+                                        optr[x] = cv::Vec3b(0, 0, 255); // Red overlay
+                                }
+                            }
+                        }
+                        
+                        // Draw YOLO boxes with labels
+                        if (!inst_boxes_copy.empty())
+                        {
+                            const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(gray_copy.cols);
+                            const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(gray_copy.rows);
+                            
+                            for (size_t i = 0; i < inst_boxes_copy.size(); ++i)
+                            {
+                                const cv::Rect2i& box = inst_boxes_copy[i];
+                                cv::Rect scaled_box(
+                                    static_cast<int>(box.x * scale_x),
+                                    static_cast<int>(box.y * scale_y),
+                                    static_cast<int>(box.width * scale_x),
+                                    static_cast<int>(box.height * scale_y)
+                                );
+                                cv::rectangle(overlayYolo, scaled_box, cv::Scalar(0, 255, 0), 2);
+                                
+                                // Add label
+                                if (i < inst_classes_copy.size() && i < inst_scores_copy.size())
+                                {
+                                    std::string label = inst_classes_copy[i] + " " + 
+                                                       cv::format("%.2f", inst_scores_copy[i]);
+                                    cv::putText(overlayYolo, label, 
+                                              cv::Point(scaled_box.x, scaled_box.y - 5),
+                                              cv::FONT_HERSHEY_SIMPLEX, 0.5, 
+                                              cv::Scalar(0, 255, 0), 1);
+                                }
+                            }
+                        }
+                        
+                        // Panel stats (different per panel)
+                        const std::string l1 = cv::format("P_dyn(mean)=%.3f  w_static=%.3f", stats_copy.mean_p_dyn, 1.0f - stats_copy.mean_p_dyn);
+                        const std::string l2 = cv::format("w_sem=%.3f  N_sem=%d", stats_copy.w_sem, stats_copy.n_sem);
+                        cv::putText(overlayYolo, l1, cv::Point(10, 55), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                        cv::putText(overlayYolo, l2, cv::Point(10, 80), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                    }
+                    
+                    // 2) Raw image + motion mask
+                    cv::Mat overlayMotion = cv::Mat::zeros(targetSize, CV_8UC3);
+                    if (!gray_copy.empty())
+                    {
+                        cv::Mat gray_resized = gray_copy;
+                        if (gray_copy.size() != targetSize)
+                            cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                        cv::cvtColor(gray_resized, overlayMotion, cv::COLOR_GRAY2BGR);
+                        
+                        // Overlay motion mask
+                        if (has_residual_cache_copy && !residual_motion_copy.empty())
+                        {
+                            cv::Mat motion_resized = residual_motion_copy;
+                            if (residual_motion_copy.size() != targetSize)
+                                cv::resize(residual_motion_copy, motion_resized, targetSize, 0, 0, cv::INTER_NEAREST);
+                            
+                            for (int y = 0; y < overlayMotion.rows; ++y)
+                            {
+                                const uchar* mptr = motion_resized.ptr<uchar>(y);
+                                cv::Vec3b* optr = overlayMotion.ptr<cv::Vec3b>(y);
+                                for (int x = 0; x < overlayMotion.cols; ++x)
+                                {
+                                    if (mptr[x] > 0)
+                                        optr[x] = cv::Vec3b(0, 255, 255); // Yellow overlay
+                                }
+                            }
+                        }
+                        
+                        const std::string l1 = cv::format("P_dyn(mean)=%.3f  w_static=%.3f", stats_copy.mean_p_dyn, 1.0f - stats_copy.mean_p_dyn);
+                        const std::string l2 = cv::format("w_res=%.3f  N_res=%d", stats_copy.w_res, stats_copy.n_res);
+                        cv::putText(overlayMotion, l1, cv::Point(10, 55), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                        cv::putText(overlayMotion, l2, cv::Point(10, 80), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                    }
+                    
+                    // 3) Raw image + epipolar error (colored by residual magnitude)
+                    cv::Mat overlayEpi = cv::Mat::zeros(targetSize, CV_8UC3);
+                    if (!gray_copy.empty())
+                    {
+                        cv::Mat gray_resized = gray_copy;
+                        if (gray_copy.size() != targetSize)
+                            cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                        cv::cvtColor(gray_resized, overlayEpi, cv::COLOR_GRAY2BGR);
+                        
+                        // Color pixels by residual error
+                        if (has_residual_cache_copy && !residual_copy.empty())
+                        {
+                            cv::Mat residual_resized = residual_copy;
+                            if (residual_copy.size() != targetSize)
+                                cv::resize(residual_copy, residual_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                            
+                            for (int y = 0; y < overlayEpi.rows; ++y)
+                            {
+                                const float* rptr = residual_resized.ptr<float>(y);
+                                cv::Vec3b* optr = overlayEpi.ptr<cv::Vec3b>(y);
+                                for (int x = 0; x < overlayEpi.cols; ++x)
+                                {
+                                    float val = rptr[x];
+                                    if (std::isfinite(val) && val > 0.5f)
+                                    {
+                                        float normalized = std::min(val / residual_max_copy, 1.0f);
+                                        int intensity = static_cast<int>(255.0f * normalized);
+                                        optr[x] = cv::Vec3b(0, 0, intensity); // Red intensity
+                                    }
+                                }
+                            }
+                        }
+                        
+                        const std::string l1 = cv::format("P_dyn(mean)=%.3f  w_static=%.3f", stats_copy.mean_p_dyn, 1.0f - stats_copy.mean_p_dyn);
+                        const std::string l2 = cv::format("w_epi=%.3f  N_epi=%d  F_inl=%d", stats_copy.w_epi, stats_copy.n_epi, stats_copy.f_inliers);
+                        cv::putText(overlayEpi, l1, cv::Point(10, 55), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                        cv::putText(overlayEpi, l2, cv::Point(10, 80), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                    }
+                    
+                    // 4) Raw image + keypoints colored by dynamic probability
+                    cv::Mat overlayDynPts = cv::Mat::zeros(targetSize, CV_8UC3);
+                    if (!gray_copy.empty())
+                    {
+                        cv::Mat gray_resized = gray_copy;
+                        if (gray_copy.size() != targetSize)
+                            cv::resize(gray_copy, gray_resized, targetSize, 0, 0, cv::INTER_LINEAR);
+                        cv::cvtColor(gray_resized, overlayDynPts, cv::COLOR_GRAY2BGR);
+                        
+                        // Draw keypoints colored by dynamic probability
+                        const float scale_x = static_cast<float>(targetSize.width) / static_cast<float>(gray_copy.cols);
+                        const float scale_y = static_cast<float>(targetSize.height) / static_cast<float>(gray_copy.rows);
+                        
+                        for (size_t i = 0; i < keys_copy.size(); ++i)
+                        {
+                            const cv::KeyPoint& kp = keys_copy[i];
+                            cv::Point2f pt(kp.pt.x * scale_x, kp.pt.y * scale_y);
+                            
+                            float p_dyn = 0.5f;
+                            if (i < dyn_prob_feats_copy.size())
+                                p_dyn = dyn_prob_feats_copy[i];
+                            p_dyn = std::max(0.0f, std::min(1.0f, p_dyn));
+                            
+                            // Color: blue (static) -> red (dynamic)
+                            const int r = static_cast<int>(255.0f * p_dyn);
+                            const int b = static_cast<int>(255.0f * (1.0f - p_dyn));
+                            const cv::Scalar color(b, 0, r);
+                            cv::circle(overlayDynPts, pt, 3, color, -1);
+                        }
+                        
+                        const std::string l1 = cv::format("P_dyn(mean)=%.3f  w_static=%.3f", stats_copy.mean_p_dyn, 1.0f - stats_copy.mean_p_dyn);
+                        const std::string l2 = cv::format("w_static(mean)=%.3f  dropped=%d", 1.0f - stats_copy.mean_p_dyn, stats_copy.dropped);
+                        cv::putText(overlayDynPts, l1, cv::Point(10, 55), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                        cv::putText(overlayDynPts, l2, cv::Point(10, 80), cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(255, 255, 255), 2);
+                    }
+                    
+                    // Store quad-view overlays
+                    viewer_ptr->mDebugOverlayYolo = overlayYolo.clone();
+                    viewer_ptr->mDebugOverlayMotion = overlayMotion.clone();
+                    viewer_ptr->mDebugOverlayEpi = overlayEpi.clone();
+                    viewer_ptr->mDebugOverlayDynPts = overlayDynPts.clone();
+                    
                     viewer_ptr->mbDebugDataReady = true;
                 }
             }).detach();
@@ -6361,11 +6655,12 @@ void Tracking::CheckFlowConsistency()
 
 // ========== YDM Performance Profiling Implementation ==========
 
-void Tracking::PerformanceStats::AddSample(double yolo, double orb, double flownet, 
+void Tracking::PerformanceStats::AddSample(double yolo, double orb, double flownet, double epi,
                                           double verify, double pose, double track, double total) {
     yolo_window.push_back(yolo);
     orb_window.push_back(orb);
     flownet_window.push_back(flownet);
+    epi_window.push_back(epi);
     verify_window.push_back(verify);
     pose_window.push_back(pose);
     track_window.push_back(track);
@@ -6374,6 +6669,7 @@ void Tracking::PerformanceStats::AddSample(double yolo, double orb, double flown
     if (yolo_window.size() > WINDOW_SIZE) yolo_window.pop_front();
     if (orb_window.size() > WINDOW_SIZE) orb_window.pop_front();
     if (flownet_window.size() > WINDOW_SIZE) flownet_window.pop_front();
+    if (epi_window.size() > WINDOW_SIZE) epi_window.pop_front();
     if (verify_window.size() > WINDOW_SIZE) verify_window.pop_front();
     if (pose_window.size() > WINDOW_SIZE) pose_window.pop_front();
     if (track_window.size() > WINDOW_SIZE) track_window.pop_front();
@@ -6397,6 +6693,7 @@ void Tracking::PerformanceStats::PrintStats() {
     std::cout << "YOLO:          " << std::setw(6) << GetAverage(yolo_window) << " ms\n";
     std::cout << "ORB Extract:   " << std::setw(6) << GetAverage(orb_window) << " ms\n";
     std::cout << "FlowNet:       " << std::setw(6) << GetAverage(flownet_window) << " ms\n";
+    std::cout << "Epipolar:      " << std::setw(6) << GetAverage(epi_window) << " ms\n";
     std::cout << "Verify&Prune:  " << std::setw(6) << GetAverage(verify_window) << " ms\n";
     std::cout << "Pose Predict:  " << std::setw(6) << GetAverage(pose_window) << " ms\n";
     std::cout << "Track LocalMap:" << std::setw(6) << GetAverage(track_window) << " ms\n";
@@ -6413,6 +6710,7 @@ void Tracking::StartFrameTiming() {
     mPerfStats.yolo_ms = 0.0;
     mPerfStats.orb_extract_ms = 0.0;
     mPerfStats.flownet_ms = 0.0;
+    mPerfStats.epi_ms = 0.0;
     mPerfStats.verify_prune_ms = 0.0;
     mPerfStats.pose_predict_ms = 0.0;
     mPerfStats.track_localmap_ms = 0.0;
@@ -6429,6 +6727,10 @@ void Tracking::RecordORBTime(double ms) {
 
 void Tracking::RecordFlowNetTime(double ms) {
     mPerfStats.flownet_ms = ms;
+}
+
+void Tracking::RecordEpiTime(double ms) {
+    mPerfStats.epi_ms = ms;
 }
 
 void Tracking::RecordVerifyTime(double ms) {
@@ -6453,6 +6755,7 @@ void Tracking::EndFrameTiming() {
         mPerfStats.yolo_ms,
         mPerfStats.orb_extract_ms,
         mPerfStats.flownet_ms,
+        mPerfStats.epi_ms,
         mPerfStats.verify_prune_ms,
         mPerfStats.pose_predict_ms,
         mPerfStats.track_localmap_ms,

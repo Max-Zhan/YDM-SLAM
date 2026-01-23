@@ -1,0 +1,85 @@
+<launch>
+  <!-- 
+    YDM-SLAM Gazebo TurtleBot 完整启动文件
+    
+    前提条件: Gazebo + TurtleBot 已启动并发布以下话题:
+      - /rgbd_camera/rgb/image_raw
+      - /rgbd_camera/depth/image_raw
+    
+    启动命令:
+      roslaunch ydm_slam_gazebo turtlebot_slam.launch
+  -->
+
+  <!-- ========================================== -->
+  <!-- 参数配置 -->
+  <!-- ========================================== -->
+  <arg name="rgb_topic" default="/rgbd_camera/rgb/image_raw"/>
+  <arg name="depth_topic" default="/rgbd_camera/depth/image_raw"/>
+  <arg name="vocab_path" default="$(find ydm_slam_gazebo)/../../../Vocabulary/ORBvoc.txt"/>
+  <arg name="settings_path" default="$(find ydm_slam_gazebo)/../../../Examples/RGB-D/TUM1.yaml"/>
+  
+  <!-- 启动选项 -->
+  <arg name="enable_octomap" default="true"/>
+  <arg name="enable_costmap" default="false"/>
+  <arg name="enable_keyboard" default="true"/>
+  <arg name="enable_rviz" default="true"/>
+
+  <!-- ========================================== -->
+  <!-- 1. ORB-SLAM3 with YDM (RGB-D Node) -->
+  <!-- ========================================== -->
+  <node pkg="ydm_slam" type="rgbd_ros" name="ydm_slam" output="screen">
+    <param name="voc_path" value="$(arg vocab_path)"/>
+    <param name="settings_path" value="$(arg settings_path)"/>
+    <remap from="/camera/rgb/image_raw" to="$(arg rgb_topic)"/>
+    <remap from="/camera/depth_registered/image_raw" to="$(arg depth_topic)"/>
+    
+    <!-- YDM 环境变量通过rosparam传递 -->
+    <param name="ydm_ros" value="1"/>
+    <param name="ydm_obs_stride" value="2"/>
+    <param name="ydm_obs_warmup_frames" value="30"/>
+    <param name="ydm_dynprob_tau_drop" value="0.55"/>
+    <param name="ydm_refine_dilate" value="7"/>
+  </node>
+
+  <!-- ========================================== -->
+  <!-- 2. OctoMap Server -->
+  <!-- ========================================== -->
+  <group if="$(arg enable_octomap)">
+    <include file="$(find ydm_slam_gazebo)/launch/octomap_server.launch"/>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 3. Costmap (Move Base) -->
+  <!-- ========================================== -->
+  <group if="$(arg enable_costmap)">
+    <node pkg="move_base" type="move_base" name="move_base" output="screen">
+      <rosparam file="$(find ydm_slam_gazebo)/config/costmap_common_params.yaml" command="load" ns="global_costmap"/>
+      <rosparam file="$(find ydm_slam_gazebo)/config/costmap_common_params.yaml" command="load" ns="local_costmap"/>
+      <rosparam file="$(find ydm_slam_gazebo)/config/global_costmap_params.yaml" command="load"/>
+      <rosparam file="$(find ydm_slam_gazebo)/config/local_costmap_params.yaml" command="load"/>
+    </node>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 4. Keyboard Teleop -->
+  <!-- ========================================== -->
+  <group if="$(arg enable_keyboard)">
+    <!-- TurtleBot3 键盘控制 -->
+    <node pkg="turtlebot3_teleop" type="turtlebot3_teleop_key" name="turtlebot3_teleop_key" output="screen" launch-prefix="xterm -e">
+      <remap from="/cmd_vel" to="/cmd_vel"/>
+    </node>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 5. RViz 可视化 -->
+  <!-- ========================================== -->
+  <node if="$(arg enable_rviz)" pkg="rviz" type="rviz" name="rviz" args="-d $(find ydm_slam_gazebo)/rviz/turtlebot_slam.rviz"/>
+
+  <!-- ========================================== -->
+  <!-- 6. TF 发布（如果需要）-->
+  <!-- ========================================== -->
+  <!-- 示例：相机相对于base_link的静态变换 -->
+  <!-- <node pkg="tf" type="static_transform_publisher" name="camera_to_base" 
+        args="0.1 0 0.2 0 0 0 base_link camera 100"/> -->
+
+</launch>

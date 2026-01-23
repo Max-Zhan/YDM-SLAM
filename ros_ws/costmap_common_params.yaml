@@ -1,0 +1,67 @@
+# Costmap Common Parameters for YDM-SLAM
+# 本配置文件用于 global_costmap 和 local_costmap 共享参数
+
+obstacle_layer:
+  enabled: true
+  
+  # 📡 观测源配置：静态点云 + 动态点云 + 自由空间
+  observation_sources: ydm_static ydm_dynamic ydm_free
+  
+  # ✅ 静态点云：用于标记障碍物和清除
+  ydm_static:
+    sensor_frame: camera  # 必须与YDM_ROS_CAMERA_FRAME一致
+    data_type: PointCloud2
+    topic: /ydm/static_cloud_cam
+    marking: true         # ✅ 标记为障碍物
+    clearing: true        # ✅ 射线追踪清除
+    obstacle_range: 5.0   # 5m内的点用于标记障碍物
+    raytrace_range: 6.0   # 6m内射线追踪清除
+    min_obstacle_height: 0.1   # 最低障碍物高度（过滤地面）
+    max_obstacle_height: 2.0   # 最高障碍物高度（过滤天花板）
+    inf_is_valid: false   # 忽略无穷远点
+  
+  # ✅ 动态点云：只用于清除，不标记为障碍物
+  ydm_dynamic:
+    sensor_frame: camera
+    data_type: PointCloud2
+    topic: /ydm/dynamic_cloud_cam
+    marking: false        # ❌ 不标记为障碍物（避免将人识别为永久障碍）
+    clearing: true        # ✅ 清除误检的旧动态物体
+    obstacle_range: 5.0
+    raytrace_range: 6.0
+    min_obstacle_height: 0.1
+    max_obstacle_height: 2.5
+    inf_is_valid: false
+  
+  # ✅ 自由空间：强制清除深度前端
+  ydm_free:
+    sensor_frame: camera
+    data_type: PointCloud2
+    topic: /ydm/free_space_cloud_cam
+    marking: false        # ❌ 不标记
+    clearing: true        # ✅ 强制清除
+    obstacle_range: 5.0
+    raytrace_range: 6.0
+    inf_is_valid: false
+
+# 膨胀层配置
+inflation_layer:
+  enabled: true
+  inflation_radius: 0.5     # 障碍物膨胀半径（米）
+  cost_scaling_factor: 10.0  # 代价衰减因子（越大衰减越快）
+
+# Static Layer (如果使用预建地图)
+# static_layer:
+#   enabled: false  # YDM-SLAM是在线建图，通常不需要静态地图
+
+# 其他通用参数
+footprint: [[0.3, 0.3], [0.3, -0.3], [-0.3, -0.3], [-0.3, 0.3]]
+# 机器人footprint（矩形示例，需根据实际机器人调整）
+
+robot_radius: 0.4  # 如果footprint未定义，则使用圆形半径
+
+transform_tolerance: 0.5  # TF变换容忍度（秒）
+
+# 代价值定义
+lethal_cost_threshold: 100
+# unknown_cost_value: -1  # -1表示未知区域不影响导航

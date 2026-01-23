@@ -238,6 +238,15 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     if (edgeRel < 0.0f) edgeRel = 0.0f;
 
     // 从深度图生成点云（可配置采样间隔）
+    static bool sDynHardChecked = false;
+    static bool sDynHard = false;
+    if (!sDynHardChecked)
+    {
+        sDynHardChecked = true;
+        const char* env = std::getenv("YDM_DYN_CULL_MODE");
+        sDynHard = (env && std::string(env) == "hard");
+    }
+
     for (int m = 0; m < kf->imDepth.rows; m += pixelStride)
     {
             
@@ -269,7 +278,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
                     p_dyn = kf->mDynProbMap.ptr<float>(m)[n];
             }
             const float w_static = 1.0f - p_dyn;
-            if (w_static <= 0.5f)
+            if (sDynHard && w_static <= 0.5f)
                 isDynamic = true;
             float d = 0;
             if (kf->imDepth.type() == CV_32F)
@@ -338,6 +347,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
                 p.g = v;
                 p.b = v;
             }
+            p.a = static_cast<uint8_t>(std::max(0.0f, std::min(1.0f, w_static)) * 255.0f);
 
             if (isDynamic)
             {

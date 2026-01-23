@@ -1,0 +1,66 @@
+<launch>
+  <!-- OctoMap Server 配置 -->
+  <node pkg="octomap_server" type="octomap_server_node" name="octomap_server" output="screen">
+    
+    <!-- ✅ 点云输入：使用YDM-SLAM的静态点云 -->
+    <remap from="cloud_in" to="/ydm/static_cloud_cam"/>
+    
+    <!-- ✅ 传感器模型参数 -->
+    <param name="sensor_model/max_range" value="6.0" type="double"/>
+    <param name="sensor_model/hit" value="0.7" type="double"/>    
+    <!-- 观测到障碍物时增加占据概率 -->
+    <param name="sensor_model/miss" value="0.4" type="double"/>   
+    <!-- 射线路径上减少占据概率（clearing）-->
+    <param name="sensor_model/min" value="0.12" type="double"/>   
+    <!-- 占据概率下限 -->
+    <param name="sensor_model/max" value="0.97" type="double"/>   
+    <!-- 占据概率上限 -->
+    
+    <!-- ✅ OctoMap 分辨率（体素大小）-->
+    <param name="resolution" value="0.10" type="double"/>  
+    <!-- 10cm体素，可根据需求调整 -->
+    
+    <!-- ✅ 坐标系配置 -->
+    <param name="frame_id" value="map" type="string"/>
+    <param name="sensor_frame_id" value="camera" type="string"/>
+    <!-- 注意：camera frame需要与YDM-SLAM的YDM_ROS_CAMERA_FRAME一致 -->
+    
+    <!-- ✅ 过滤参数 -->
+    <param name="filter_ground" value="false" type="bool"/>
+    <!-- 不过滤地面（YDM已经过滤了深度边缘）-->
+    <param name="filter_speckles" value="true" type="bool"/>
+    <!-- 过滤孤立噪声点 -->
+    <param name="compress_map" value="true" type="bool"/>
+    <!-- 压缩八叉树（节省内存）-->
+    
+    <!-- ✅ 高度过滤（可选）-->
+    <param name="pointcloud_min_z" value="0.1" type="double"/>
+    <param name="pointcloud_max_z" value="2.5" type="double"/>
+    <!-- 只建图 0.1m - 2.5m 范围内的障碍物 -->
+    
+    <!-- ✅ 占据阈值 -->
+    <param name="occupancy_min_z" value="0.1" type="double"/>
+    <param name="occupancy_max_z" value="2.5" type="double"/>
+    
+    <!-- ✅ 发布参数 -->
+    <param name="latch" value="true" type="bool"/>
+    <!-- 锁存（late subscriber也能收到）-->
+    
+    <!-- ✅ 输出话题 -->
+    <remap from="octomap_binary" to="/ydm/octomap_binary"/>
+    <remap from="octomap_full" to="/ydm/octomap_full"/>
+    <remap from="occupied_cells_vis_array" to="/ydm/octomap_occupied"/>
+    <remap from="free_cells_vis_array" to="/ydm/octomap_free"/>
+    <remap from="projected_map" to="/ydm/projected_map"/>
+    
+  </node>
+  
+  <!-- 💡 可选：发布TF变换（如果YDM-SLAM没有发布）-->
+  <!-- <node pkg="tf" type="static_transform_publisher" name="map_to_odom" 
+        args="0 0 0 0 0 0 map odom 100"/> -->
+  
+  <!-- 💡 可选：RViz可视化 -->
+  <!-- <node pkg="rviz" type="rviz" name="rviz" 
+        args="-d $(find ydm_slam_ros)/rviz/octomap.rviz"/> -->
+
+</launch>

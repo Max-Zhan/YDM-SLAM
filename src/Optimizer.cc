@@ -24,6 +24,7 @@
 
 
 #include <complex>
+#include <iomanip>
 
 #include <Eigen/StdVector>
 #include <Eigen/Dense>
@@ -47,6 +48,19 @@
 
 namespace ORB_SLAM3
 {
+static inline bool DynHardCullingEnabled()
+{
+    static bool checked = false;
+    static bool hard = false;
+    if (!checked)
+    {
+        checked = true;
+        const char* env = std::getenv("YDM_DYN_CULL_MODE");
+        hard = (env && std::string(env) == "hard");
+    }
+    return hard;
+}
+
 static inline float ClampWeight(float w, float w_min)
 {
     return (w < w_min) ? w_min : w;
@@ -178,9 +192,6 @@ void Optimizer::BundleAdjustment(const vector<KeyFrame *> &vpKFs, const vector<M
                 continue;
             nEdges++;
 
-            const float p_dyn = pMP->GetDynamicProb();
-            if (p_dyn > MapPoint::GetDynTauDrop())
-                continue;
             const float w_static = StaticWeightFromMapPoint(pMP);
 
             const int leftIndex = get<0>(mit->second);
@@ -626,7 +637,7 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
     {
         MapPoint* pMP = vpMPs[i];
         const float p_dyn = pMP->GetDynamicProb();
-        if (p_dyn > MapPoint::GetDynTauDrop())
+        if (DynHardCullingEnabled() && p_dyn > MapPoint::GetDynTauDrop())
         {
             vbNotIncludedMP[i] = true;
             continue;
@@ -901,6 +912,9 @@ int Optimizer::PoseOptimization(Frame *pFrame)
     const float deltaMono = sqrt(5.991);
     const float deltaStereo = sqrt(7.815);
 
+    double sum_w = 0.0;
+    int cnt_w = 0;
+
     {
     unique_lock<mutex> lock(MapPoint::mGlobalMutex);
 
@@ -909,13 +923,9 @@ int Optimizer::PoseOptimization(Frame *pFrame)
         MapPoint* pMP = pFrame->mvpMapPoints[i];
         if(pMP)
         {
-            const float p_dyn = (i < pFrame->mvDynProb.size()) ? pFrame->mvDynProb[i] : pMP->GetDynamicProb();
-            if (p_dyn > pFrame->mDynTauDrop)
-            {
-                pFrame->mvbOutlier[i] = true;
-                continue;
-            }
             const float w_static = StaticWeightFromFrame(pFrame, i);
+            sum_w += static_cast<double>(w_static);
+            cnt_w++;
 
             //Conventional SLAM
             if(!pFrame->mpCamera2){
@@ -1166,6 +1176,17 @@ int Optimizer::PoseOptimization(Frame *pFrame)
     Sophus::SE3<float> pose(SE3quat_recov.rotation().cast<float>(),
             SE3quat_recov.translation().cast<float>());
     pFrame->SetPose(pose);
+
+    const char* env_pose = std::getenv("YDM_DYNPROB_POSE_STATS");
+    const char* env_log = std::getenv("YDM_DYNPROB_LOG");
+    if ((env_pose && std::string(env_pose) == "1") || (env_log && std::string(env_log) == "1"))
+    {
+        const double mean_w = (cnt_w > 0) ? (sum_w / static_cast<double>(cnt_w)) : 1.0;
+        std::cout << "[DYNPROB][POSE] F=" << pFrame->mnId
+                  << " w_mean=" << std::fixed << std::setprecision(3) << mean_w
+                  << " n=" << cnt_w
+                  << std::endl;
+    }
 
     return nInitialCorrespondences-nBad;
 }

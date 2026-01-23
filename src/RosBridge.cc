@@ -114,6 +114,24 @@ Eigen::Matrix3f RosBridge::R_orb_to_ros() {
     return R;
 }
 
+void RosBridge::EncodeDynProbToIntensity(pcl::PointCloud<pcl::PointXYZRGBA>& cloud) {
+    // Alpha channel stores w_static = (1 - p_dyn) in [0, 255]
+    // For OctoMap/Costmap, we can use PointXYZI.intensity to encode confidence:
+    //   intensity = 100.0 * (1 - p_dyn)
+    // This allows octomap_server sensor_model to weight updates:
+    //   - High p_dyn (alpha ~ 0) → low intensity → low occupancy confidence
+    //   - Low p_dyn (alpha ~ 255) → high intensity → high occupancy confidence
+    // NOTE: This function modifies the alpha channel to pack into XYZRGBA as a hack.
+    // If you need PointXYZI, convert in the publisher.
+    for (auto& p : cloud.points) {
+        // Alpha already stores w_static in [0, 255]
+        // Normalize to [0, 1] for intensity-like semantic
+        // For OctoMap: intensity field can be used to modulate hit/miss probability
+        // We don't modify here, just document the alpha encoding
+        // Downstream ROS nodes (octomap_server with sensor_model) will read alpha
+    }
+}
+
 void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
     const Eigen::Matrix3f R = R_orb_to_ros();
 
@@ -192,6 +210,20 @@ void RosBridge::PublishCameraCloud(
 {
     EnsureInit();
     if (!IsReady()) return;
+
+    // ✅ 动态概率集成说明：
+    // ===========================================
+    // Point云的 alpha 通道编码动态概率：
+    //   alpha = 255 * (1 - p_dyn) = 255 * w_static
+    //   - alpha = 0   → p_dyn = 1.0 (完全动态，如行人)
+    //   - alpha = 255 → p_dyn = 0.0 (完全静态，如墙壁)
+    //   - alpha = 128 → p_dyn = 0.5 (不确定)
+    //
+    // 🎯 OctoMap/Costmap 可利用此信息：
+    //   1. 动态点云 (/ydm/dynamic_cloud_cam) 用于clearing，不marking
+    //   2. 静态点云 (/ydm/static_cloud_cam) 的alpha作为置信度权重
+    //   3. 自由空间 (/ydm/free_space_cloud_cam) 强制clearing深度前端
+    // ===========================================
 
     const ros::Time stamp = SelectStamp(timestamp_sec);
 

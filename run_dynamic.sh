@@ -8,7 +8,13 @@ mkdir -p pcd pcd_dyn
 
 export YDM_YOLO_MODEL_PATH="$SCRIPT_DIR/models/best.onnx"
 
-YDM_FORCE_YOLO_ONLY_FRAMES=100
+export YDM_FORCE_YOLO_ONLY_FRAMES=0
+
+# 低频观测（统一步长）
+export YDM_OBS_STRIDE=3
+export YDM_OBS_WARMUP_FRAMES=0
+
+export YDM_VERIFY_DEBUG_ONLY=0
 
 # YOLO 阈值
 export YDM_YOLO_CONF_TH=0.5
@@ -25,6 +31,10 @@ export YDM_PCD_DUMP_DYNAMIC=0      # 关闭 PCD 磁盘保存（实时发布已�
 
 # ✅ 动态概率可视化（关键点着色）
 export YDM_DRAW_DYNPROB=${YDM_DRAW_DYNPROB:-1}
+
+# ✅ 动态剔除模式：hard / soft（默认 soft）
+export YDM_DYN_CULL_MODE=${YDM_DYN_CULL_MODE:-soft}
+export YDM_DYNPROB_TAU_DROP=0.5 # 动态剔除阈值（越高越严格剔除）
 
 # ✅ 动态概率日志（用于确认是否计算）
 export YDM_DYNPROB_LOG=${YDM_DYNPROB_LOG:-1}
@@ -56,10 +66,10 @@ export YDM_VIEW_DEBUG_SAVE_EVERY=3  # 每N帧保存一次（避免过多文件�
 export YDM_RESIDUAL_ITERATIONS=5   # 迭代次数（默认7，可调 1-20）
 
 # ✅ 新增：残差调度与复用
-export YDM_RESIDUAL_STRIDE=3
+# 如果边缘泄露严重，可临时禁用复用验证影响
 export YDM_RESIDUAL_REUSE=1
 export YDM_RESIDUAL_WARP_REUSE=1
-export YDM_RESIDUAL_MAX_REUSE=2
+export YDM_RESIDUAL_MAX_REUSE=0  # 从2降到1，减少旧数据影响
 export YDM_VERIFY_USE_REUSED_MOTION=1
 export YDM_DEBUG_SCHED=1
 
@@ -82,12 +92,13 @@ export YDM_OVERLAP_DYNAMIC_TH=0.2   # YOLO 实例重叠阈值（范围 0.0-1.0�
                                       # - 0.9 = 严格（仅高度重叠的）
                                       # - 推荐: 0.60-0.80
 
-export YDM_REFINE_DILATE=5          # 动态掩码膨胀核大小（像素）
+export YDM_REFINE_DILATE=7          # 动态掩码膨胀核大小（像素）
                                       # - 扩展动态区域边界，确保完全覆盖
                                       # - 0 = 不膨胀（可能有遗漏边缘）
                                       # - 3 = 默认（平衡覆盖和精度）
                                       # - 5 = 激进（确保覆盖但可能过度）
-                                      # - 推荐: 1-5
+                                      # - 7 = 快速运动场景（覆盖边缘泄露）
+                                      # - 推荐: 1-7
 
 # ✅ 新增：调试输出
 export YDM_DEBUG_DYNAMIC=0           # 启用详细日志
@@ -101,7 +112,7 @@ export YDM_BG_PEEL_STRIDE=4                # GN/统计采样步长（越大越�
 export YDM_BG_PEEL_SIGMA_SCALE=6        # thr = median + sigma*1.4826*MAD（更大=更"宽容"=背景更纯）
 export YDM_BG_PEEL_MIN_PX=3.0              # thr 最小值（防止某些帧thr过小导致背景乱闪）
 export YDM_BG_PEEL_HUBER_DELTA=5.0         # Huber鲁棒核（若你用于位姿/权重）
-export YDM_BG_PEEL_MIN_INLIER_RATIO=0.3    # early stop 背景占比下限
+export YDM_BG_PEEL_MIN_INLIER_RATIO=0.5    # early stop 背景占比下限
 
 # ✅ 新增：光流时间平滑（消除闪烁）
 # 默认开启，使用 70% 历史 + 30% 当前帧的指数移动平均

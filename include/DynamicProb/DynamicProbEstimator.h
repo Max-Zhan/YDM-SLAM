@@ -23,6 +23,7 @@ struct DynamicProbStats {
     float w_res = 0.0f;
     float w_epi = 0.0f;
     int f_inliers = 0;
+    double epi_ms = 0.0; // epipolar computation time (ms)
 };
 
 struct DynamicProbInputs {
@@ -53,16 +54,17 @@ public:
     void UpdateParams(const DynamicProbParams &params);
 
     // Compute per-feature dynamic probability and optional per-pixel prob map.
-    // Also updates MapPoint log-odds if present.
+    // MapPoint log-odds update is optional via env toggle.
     void ComputeForFrame(Frame &frame,
                          const DynamicProbInputs &in,
                          cv::Mat *out_prob_map,
                          DynamicProbStats *stats);
 
     // Utility: warp probability map using flow (prev->cur)
-    static void WarpProbability(const cv::Mat &prob_prev,
-                                const cv::Mat &flow_prev_to_cur,
-                                cv::Mat &prob_warp);
+        static void WarpProbability(const cv::Mat &prob_prev,
+                                    const cv::Mat &flow_prev_to_cur,
+                                    cv::Mat &prob_warp,
+                                    bool flow_is_prev_to_cur);
 
     // Utility: decay prob map
     static void DecayProbability(cv::Mat &prob, float gamma);

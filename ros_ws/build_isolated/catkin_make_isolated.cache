@@ -1,0 +1,2 @@
+dynamic_logistics_warehouse:realsense_gazebo_plugin:ydm_move_base_demo:ydm_octomap_bridge
+-G Unix Makefiles -DCATKIN_DEVEL_PREFIX=/home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/devel_isolated -DCMAKE_INSTALL_PREFIX=/home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/install_isolated

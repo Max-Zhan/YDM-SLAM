@@ -1,0 +1,2 @@
+- setup-file:
+    local-name: /home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/devel_isolated/ydm_move_base_demo/setup.sh

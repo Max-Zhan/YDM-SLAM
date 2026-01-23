@@ -1,7 +1,0 @@
-digraph G {
-"map" -> "camera"[label="Broadcaster: /orbslam3_rgbd_tum\nAverage rate: 6.351 Hz\nMost recent transform: 1768890651.457 ( 0.098 sec old)\nBuffer length: 3.464 sec\n"];
-edge [style=invis];
- subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
-"Recorded at time: 1768890651.555"[ shape=plaintext ] ;
- }->"map";
-}

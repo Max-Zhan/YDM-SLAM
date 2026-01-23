@@ -415,8 +415,18 @@ void Viewer::Run()
                 
                 if (ydm_view_debug_enabled)
                 {
-                    cv::namedWindow("YDM Debug: Six-Panel View", cv::WINDOW_NORMAL);
-                    std::cout << "[YDM_VIEW_DEBUG] Enabled: showing six-panel debug window (Raw YOLO / Refined / DynProb Points / Motion Mask / Raw Flow / Current Frame)" << std::endl;
+                    const bool ydm_show_six = (std::getenv("YDM_VIEW_SIX") && std::string(std::getenv("YDM_VIEW_SIX")) == "1");
+                    const bool ydm_show_quad = (std::getenv("YDM_VIEW_QUAD") == nullptr) || (std::string(std::getenv("YDM_VIEW_QUAD")) == "1");
+                    if (ydm_show_six)
+                    {
+                        cv::namedWindow("YDM Debug: Six-Panel View", cv::WINDOW_NORMAL);
+                        std::cout << "[YDM_VIEW_DEBUG] Enabled: showing six-panel debug window (Raw YOLO / Refined / DynProb Points / Motion Mask / Raw Flow / Current Frame)" << std::endl;
+                    }
+                    if (ydm_show_quad)
+                    {
+                        cv::namedWindow("YDM Debug: Quad View", cv::WINDOW_NORMAL);
+                        std::cout << "[YDM_VIEW_DEBUG] Enabled: showing quad debug window (YOLO+Labels / MotionMask / EpipolarErr / DynProbPts)" << std::endl;
+                    }
                     
                     if (ydm_view_debug_save)
                     {
@@ -431,7 +441,11 @@ void Viewer::Run()
 
             if (ydm_view_debug_enabled)
             {
+                const bool ydm_show_six = (std::getenv("YDM_VIEW_SIX") && std::string(std::getenv("YDM_VIEW_SIX")) == "1");
+                const bool ydm_show_quad = (std::getenv("YDM_VIEW_QUAD") == nullptr) || (std::string(std::getenv("YDM_VIEW_QUAD")) == "1");
+
                 cv::Mat rawYolo, refined, residual, refinedMotion, rawFlow, currentFrame;
+                cv::Mat overlayYolo, overlayMotion, overlayEpi, overlayDyn;
                 bool ready = false;
                 int frameId = 0;
                 {
@@ -444,11 +458,15 @@ void Viewer::Run()
                         if (!mDebugRefinedMotionMask.empty()) refinedMotion = mDebugRefinedMotionMask.clone();
                         if (!mDebugRawFlow.empty()) rawFlow = mDebugRawFlow.clone();
                         if (!mDebugCurrentFrame.empty()) currentFrame = mDebugCurrentFrame.clone();
+                        if (!mDebugOverlayYolo.empty()) overlayYolo = mDebugOverlayYolo.clone();
+                        if (!mDebugOverlayMotion.empty()) overlayMotion = mDebugOverlayMotion.clone();
+                        if (!mDebugOverlayEpi.empty()) overlayEpi = mDebugOverlayEpi.clone();
+                        if (!mDebugOverlayDynPts.empty()) overlayDyn = mDebugOverlayDynPts.clone();
                         frameId = mnDebugFrameId;
                         ready = true;
                     }
                 }
-                if (ready && !rawYolo.empty())
+                if (ydm_show_six && ready && !rawYolo.empty())
                 {
                     // Create a 2x3 grid layout (6 panels)
                     int h = rawYolo.rows;
@@ -502,6 +520,37 @@ void Viewer::Run()
                                 ydm_view_debug_save_path.c_str(), frameId);
                         cv::imwrite(filename, panel);
                     }
+                }
+
+                if (ydm_show_quad && ready && !overlayYolo.empty())
+                {
+                    int h = overlayYolo.rows;
+                    int w = overlayYolo.cols;
+
+                    cv::Mat q1 = overlayYolo.clone();
+                    cv::Mat q2 = overlayMotion.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : overlayMotion.clone();
+                    cv::Mat q3 = overlayEpi.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : overlayEpi.clone();
+                    cv::Mat q4 = overlayDyn.empty() ? cv::Mat::zeros(h, w, CV_8UC3) : overlayDyn.clone();
+
+                    if (q2.size() != q1.size()) cv::resize(q2, q2, q1.size());
+                    if (q3.size() != q1.size()) cv::resize(q3, q3, q1.size());
+                    if (q4.size() != q1.size()) cv::resize(q4, q4, q1.size());
+
+                    cv::putText(q1, "Raw + YOLO labels", cv::Point(10, 30),
+                               cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
+                    cv::putText(q2, "Raw + MotionMask", cv::Point(10, 30),
+                               cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
+                    cv::putText(q3, "Raw + EpipolarErr", cv::Point(10, 30),
+                               cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
+                    cv::putText(q4, "Raw + DynProbPts", cv::Point(10, 30),
+                               cv::FONT_HERSHEY_SIMPLEX, 0.8, cv::Scalar(255, 255, 255), 2);
+
+                    cv::Mat row1, row2, panel2;
+                    cv::hconcat(q1, q2, row1);
+                    cv::hconcat(q3, q4, row2);
+                    cv::vconcat(row1, row2, panel2);
+
+                    cv::imshow("YDM Debug: Quad View", panel2);
                 }
             }
         }

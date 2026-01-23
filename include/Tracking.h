@@ -222,6 +222,7 @@ public:
         double yolo_ms = 0.0;
         double orb_extract_ms = 0.0;
         double flownet_ms = 0.0;
+        double epi_ms = 0.0;
         double verify_prune_ms = 0.0;
         double pose_predict_ms = 0.0;
         double track_localmap_ms = 0.0;
@@ -232,6 +233,7 @@ public:
         std::deque<double> yolo_window;
         std::deque<double> orb_window;
         std::deque<double> flownet_window;
+        std::deque<double> epi_window;
         std::deque<double> verify_window;
         std::deque<double> pose_window;
         std::deque<double> track_window;
@@ -239,8 +241,8 @@ public:
         
         int frame_count = 0;
         
-        void AddSample(double yolo, double orb, double flownet, double verify, 
-                      double pose, double track, double total);
+        void AddSample(double yolo, double orb, double flownet, double epi, double verify, 
+                  double pose, double track, double total);
         void PrintStats();
         double GetAverage(const std::deque<double>& window);
     };
@@ -298,6 +300,7 @@ public:
     void RecordYoloTime(double ms);
     void RecordORBTime(double ms);
     void RecordFlowNetTime(double ms);
+    void RecordEpiTime(double ms);
     void RecordVerifyTime(double ms);
     void RecordPoseTime(double ms);
     void RecordTrackTime(double ms);

@@ -1,0 +1,26 @@
+# Global Costmap 配置
+# 用于全局路径规划
+
+global_costmap:
+  global_frame: map
+  robot_base_frame: base_link
+  
+  # 更新频率
+  update_frequency: 2.0    # 2Hz更新（YDM-SLAM关键帧频率约1-3Hz）
+  publish_frequency: 1.0   # 1Hz发布可视化
+  
+  # 地图参数
+  static_map: false        # ❌ 不使用静态地图（完全依赖动态点云）
+  rolling_window: false    # ❌ 不使用滚动窗口（全局地图）
+  width: 50.0              # 地图宽度（米）
+  height: 50.0             # 地图高度（米）
+  resolution: 0.05         # 分辨率（5cm）
+  
+  # 原点位置（如果rolling_window=false）
+  origin_x: -25.0
+  origin_y: -25.0
+  
+  # 插件配置（按优先级）
+  plugins:
+    - {name: obstacle_layer, type: "costmap_2d::ObstacleLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}

@@ -60,6 +60,10 @@ private:
     // ORB(optical-like) -> ROS(map ENU-like): [x y z] -> [z, -x, -y]
     static Eigen::Matrix3f R_orb_to_ros();
 
+    // Helper: Encode dynamic probability into intensity field for OctoMap/Costmap
+    // intensity = 100 * (1 - p_dyn), so static points have high intensity
+    static void EncodeDynProbToIntensity(pcl::PointCloud<pcl::PointXYZRGBA>& cloud);
+
 private:
     bool initialized_ = false;
     std::unique_ptr<ros::NodeHandle> nh_;

@@ -1,0 +1,82 @@
+<launch>
+  <!-- 
+    YDM-SLAM完整导航栈启动文件
+    
+    前提条件：
+    1. YDM-SLAM已经在运行（./run_dynamic.sh 或封装为ROS node）
+    2. 已发布 /ydm/static_cloud_cam, /ydm/dynamic_cloud_cam, /ydm/free_space_cloud_cam
+    3. TF树已建立: map -> camera 和 map -> base_link
+    
+    启动命令：
+      roslaunch ydm_slam_ros full_navigation.launch
+  -->
+
+  <!-- ========================================== -->
+  <!-- 1. 动态概率过滤器（可选）-->
+  <!-- ========================================== -->
+  <arg name="enable_dynprob_filter" default="false"/>
+  <group if="$(arg enable_dynprob_filter)">
+    <node pkg="ydm_slam_ros" type="dynprob_filter.py" name="dynprob_filter" output="screen">
+      <param name="alpha_min" value="178"/>  <!-- p_dyn < 0.3 -->
+      <param name="input_topic" value="/ydm/static_cloud_cam"/>
+      <param name="output_topic" value="/ydm/static_filtered"/>
+    </node>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 2. OctoMap Server -->
+  <!-- ========================================== -->
+  <arg name="enable_octomap" default="true"/>
+  <group if="$(arg enable_octomap)">
+    <include file="$(find ydm_slam_ros)/launch/octomap_server.launch">
+      <!-- 如果启用了过滤器，使用过滤后的点云 -->
+      <arg name="cloud_topic" value="/ydm/static_filtered" if="$(arg enable_dynprob_filter)"/>
+      <arg name="cloud_topic" value="/ydm/static_cloud_cam" unless="$(arg enable_dynprob_filter)"/>
+    </include>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 3. Move Base (导航栈) -->
+  <!-- ========================================== -->
+  <arg name="enable_move_base" default="false"/>
+  <group if="$(arg enable_move_base)">
+    <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+      <!-- Costmap 配置 -->
+      <rosparam file="$(find ydm_slam_ros)/config/costmap_common_params.yaml" command="load" ns="global_costmap"/>
+      <rosparam file="$(find ydm_slam_ros)/config/costmap_common_params.yaml" command="load" ns="local_costmap"/>
+      <rosparam file="$(find ydm_slam_ros)/config/global_costmap_params.yaml" command="load"/>
+      <rosparam file="$(find ydm_slam_ros)/config/local_costmap_params.yaml" command="load"/>
+      
+      <!-- 局部规划器配置（DWA示例）-->
+      <param name="base_local_planner" value="dwa_local_planner/DWAPlannerROS"/>
+      <rosparam file="$(find ydm_slam_ros)/config/dwa_local_planner_params.yaml" command="load"/>
+      
+      <!-- 全局规划器配置（默认使用 NavfnROS）-->
+      <param name="base_global_planner" value="navfn/NavfnROS"/>
+      
+      <!-- Recovery behaviors -->
+      <param name="recovery_behavior_enabled" value="true"/>
+    </node>
+  </group>
+
+  <!-- ========================================== -->
+  <!-- 4. RViz 可视化 -->
+  <!-- ========================================== -->
+  <arg name="rviz" default="true"/>
+  <node if="$(arg rviz)" pkg="rviz" type="rviz" name="rviz" 
+        args="-d $(find ydm_slam_ros)/rviz/full_navigation.rviz"/>
+
+  <!-- ========================================== -->
+  <!-- 5. 静态TF（如果需要）-->
+  <!-- ========================================== -->
+  <!-- 示例：发布 base_link -> camera 的静态变换 -->
+  <!-- <node pkg="tf" type="static_transform_publisher" name="base_to_camera" 
+        args="0.1 0 0.2 0 0 0 base_link camera 100"/> -->
+
+  <!-- ========================================== -->
+  <!-- 6. 调试信息 -->
+  <!-- ========================================== -->
+  <node pkg="rostopic" type="rostopic" name="topic_monitor" 
+        args="hz /ydm/static_cloud_cam" output="screen" launch-prefix="bash -c 'sleep 5; $0 $@' "/>
+
+</launch>

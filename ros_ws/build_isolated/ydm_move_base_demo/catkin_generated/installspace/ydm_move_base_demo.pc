@@ -1,0 +1,8 @@
+prefix=/home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/install_isolated
+
+Name: ydm_move_base_demo
+Description: Description of ydm_move_base_demo
+Version: 0.0.1
+Cflags: 
+Libs: -L${prefix}/lib 
+Requires: 

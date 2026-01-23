@@ -13,6 +13,39 @@
 namespace ORB_SLAM3
 {
 
+namespace {
+
+static int ReadGradThreshold()
+{
+    int grad_th = 10;
+    if (const char* env = std::getenv("YDM_FLOW_GRAD_TH"))
+    {
+        try { grad_th = std::stoi(std::string(env)); } catch (...) { grad_th = 10; }
+    }
+    else if (const char* env2 = std::getenv("YDM_BG_GRAD_TH"))
+    {
+        try { grad_th = std::stoi(std::string(env2)); } catch (...) { grad_th = 10; }
+    }
+    if (grad_th < 1) grad_th = 1;
+    return grad_th;
+}
+
+static cv::Mat ComputeGradMask8U(const cv::Mat& gray, int grad_th)
+{
+    cv::Mat gx16, gy16, ax, ay, grad, gradMask;
+    cv::Sobel(gray, gx16, CV_16S, 1, 0, 3);
+    cv::Sobel(gray, gy16, CV_16S, 0, 1, 3);
+    cv::convertScaleAbs(gx16, ax);
+    cv::convertScaleAbs(gy16, ay);
+    grad = ax + ay;
+    cv::threshold(grad, gradMask, grad_th, 255, cv::THRESH_BINARY);
+    if (gradMask.type() != CV_8UC1)
+        gradMask.convertTo(gradMask, CV_8UC1);
+    return gradMask;
+}
+
+} // namespace
+
 DynamicObjectCleaner::DynamicObjectCleaner()
 {
     if (const char* env = std::getenv("YDM_RESIDUAL_SIGMA_SCALE"))
@@ -521,26 +554,12 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
         }
     }
 
-    // Low-texture gradient gating (avoid white-wall pollution)
-    int grad_th = 10;
-    if (const char* env = std::getenv("YDM_BG_GRAD_TH"))
-    {
-        try { grad_th = std::stoi(std::string(env)); } catch (...) { grad_th = 10; }
-        if (grad_th < 1) grad_th = 1;
-    }
-
-    cv::Mat gradMask;
-    {
-        cv::Mat gx16, gy16, ax, ay, grad;
-        cv::Sobel(prevGray, gx16, CV_16S, 1, 0, 3);
-        cv::Sobel(prevGray, gy16, CV_16S, 0, 1, 3);
-        cv::convertScaleAbs(gx16, ax);
-        cv::convertScaleAbs(gy16, ay);
-        grad = ax + ay;
-        cv::threshold(grad, gradMask, grad_th, 255, cv::THRESH_BINARY);
-        if (gradMask.type() != CV_8UC1)
-            gradMask.convertTo(gradMask, CV_8UC1);
-    }
+    // Low-texture gradient gating (avoid white-wall pollution).
+    // Mark them invalid so residual probability becomes "unknown" (0.5), instead of biased static evidence.
+    const int grad_th = ReadGradThreshold();
+    cv::Mat gradMask = ComputeGradMask8U(prevGray, grad_th);
+    if (!gradMask.empty() && gradMask.size() == validMask.size())
+        cv::bitwise_and(validMask, gradMask, validMask);
 
     const int totalValid = cv::countNonZero(validMask);
     if (totalValid <= 0)
@@ -654,7 +673,7 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
 
                 if (!gptr[x])
                 {
-                    // Low-texture pixels: keep as background and avoid polluting residual stats
+                    // Low-texture pixels are excluded via validMask; keep residual at 0 to avoid NaNs.
                     rptr[x] = 0.0f;
                     continue;
                 }
@@ -1320,6 +1339,12 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
     cv::Mat egoFlow;
     ComputeEgoFlow(prevDepthMeters, TcwPrev, TcwCurr, K, egoFlow, outValidMask);
 
+    if (enable_consistency && !consistencyMask.empty() && mFlowConsistencyMode == "INVALID" &&
+        consistencyMask.size() == outValidMask.size() && consistencyMask.type() == CV_8UC1)
+    {
+        cv::bitwise_and(outValidMask, consistencyMask, outValidMask);
+    }
+
     // Depth Edge Suppression + validMask erosion
     // - YDM_DEPTH_EDGE_TH: threshold on |dZ/dx|+|dZ/dy| (in meters/pixel). <=0 disables.
     // - YDM_VALID_ERODE: erosion radius (pixels). 0 disables.
@@ -1369,6 +1394,14 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
             cv::erode(outValidMask, outValidMask,
                       cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(k, k)));
         }
+    }
+
+    // Low-texture gradient gating (avoid white-wall pollution): mark as invalid so residual prob -> 0.5.
+    {
+        const int grad_th = ReadGradThreshold();
+        cv::Mat gradMask = ComputeGradMask8U(prevGray, grad_th);
+        if (!outValidMask.empty() && outValidMask.type() == CV_8UC1 && gradMask.size() == outValidMask.size())
+            cv::bitwise_and(outValidMask, gradMask, outValidMask);
     }
 
     outResidual = cv::Mat::zeros(currGray.size(), CV_32FC1);

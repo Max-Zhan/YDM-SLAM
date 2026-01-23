@@ -51,6 +51,7 @@ export YDM_BG_PEEL=1
 export YDM_PROFILE=1
 export YDM_PROFILE_EVERY=30
 export YDM_VERBOSE=0
+export YDM_DYN_CULL_MODE=${YDM_DYN_CULL_MODE:-soft}
 
 echo ""
 echo "=== YDM Configuration ==="

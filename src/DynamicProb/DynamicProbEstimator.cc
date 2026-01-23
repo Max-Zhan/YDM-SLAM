@@ -6,8 +6,37 @@
 #include <opencv2/video/tracking.hpp>
 #include <cmath>
 #include <algorithm>
+#include <cstdlib>
+#include <string>
+#include <chrono>
 
 namespace ORB_SLAM3 {
+
+static inline float SampleBilinearFloat(const cv::Mat &m, float x, float y, float defval = 0.5f)
+{
+    if (m.empty() || m.type() != CV_32FC1)
+        return defval;
+    const int rows = m.rows;
+    const int cols = m.cols;
+    if (x < 0.f || y < 0.f || x > cols - 1.f || y > rows - 1.f)
+        return defval;
+    const int x0 = static_cast<int>(x);
+    const int y0 = static_cast<int>(y);
+    const int x1 = std::min(x0 + 1, cols - 1);
+    const int y1 = std::min(y0 + 1, rows - 1);
+    const float dx = x - static_cast<float>(x0);
+    const float dy = y - static_cast<float>(y0);
+
+    const float *r0 = m.ptr<float>(y0);
+    const float *r1 = m.ptr<float>(y1);
+    const float p00 = r0[x0];
+    const float p10 = r0[x1];
+    const float p01 = r1[x0];
+    const float p11 = r1[x1];
+    const float p0 = p00 * (1.0f - dx) + p10 * dx;
+    const float p1 = p01 * (1.0f - dx) + p11 * dx;
+    return p0 * (1.0f - dy) + p1 * dy;
+}
 
 DynamicProbEstimator::DynamicProbEstimator(const DynamicProbParams &params)
     : params_(params)
@@ -314,7 +343,39 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
     std::vector<float> p_epi;
     std::vector<float> d_epi;
     int f_inliers = 0;
-    bool epi_available = ComputeEpipolar(in.prev_gray, in.cur_gray, frame.mvKeysUn, p_epi, d_epi, f_inliers);
+    double epi_ms = 0.0;
+    bool epi_available = false;
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        bool epi_available_local = ComputeEpipolar(in.prev_gray, in.cur_gray, frame.mvKeysUn, p_epi, d_epi, f_inliers);
+        const auto t1 = std::chrono::steady_clock::now();
+        epi_ms = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(t1 - t0).count();
+        if (!epi_available_local)
+        {
+            p_epi.assign(frame.mvKeysUn.size(), 0.5f);
+            d_epi.assign(frame.mvKeysUn.size(), 0.0f);
+        }
+        epi_available = epi_available_local;
+    }
+
+    // Build propagated prior map
+    cv::Mat prior_map;
+    if (!in.prob_prev.empty())
+    {
+        if (!in.flow_prev_to_cur.empty())
+        {
+            WarpProbability(in.prob_prev, in.flow_prev_to_cur, prior_map, true);
+            DecayProbability(prior_map, params_.warp_decay);
+        }
+        else
+        {
+            prior_map = in.prob_prev.clone();
+            DecayProbability(prior_map, params_.warp_decay);
+        }
+
+        if (!in.cur_gray.empty() && prior_map.size() != in.cur_gray.size())
+            cv::resize(prior_map, prior_map, in.cur_gray.size(), 0, 0, cv::INTER_LINEAR);
+    }
 
     int N_sem = 0, N_res = 0, N_epi = 0;
 
@@ -322,6 +383,10 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
     float thr = (in.out_thr > 0.0f) ? in.out_thr : params_.tau_r;
 
     // Per-feature gather and counts
+    const uchar *valid_ptr0 = (!in.valid_mask.empty() && in.valid_mask.type() == CV_8UC1) ? in.valid_mask.ptr<uchar>(0) : nullptr;
+    const int valid_cols = (!in.valid_mask.empty() ? in.valid_mask.cols : 0);
+    const int valid_rows = (!in.valid_mask.empty() ? in.valid_mask.rows : 0);
+
     for (int i = 0; i < N; ++i)
     {
         const cv::Point2f &pt = frame.mvKeysUn[i].pt;
@@ -348,8 +413,14 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
                 p_res = res_map.ptr<float>(y)[x];
                 if (!in.residual.empty())
                 {
-                    const float r = in.residual.ptr<float>(y)[x];
-                    if (r > thr) N_res++;
+                    bool is_valid = true;
+                    if (valid_ptr0 && x < valid_cols && y < valid_rows)
+                        is_valid = (in.valid_mask.ptr<uchar>(y)[x] != 0);
+                    if (is_valid)
+                    {
+                        const float r = in.residual.ptr<float>(y)[x];
+                        if (r > thr) N_res++;
+                    }
                 }
             }
         }
@@ -406,20 +477,28 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         if (epi_available)
             p_ep = p_epi[i];
 
-        const float l_obs = w_sem * Logit(p_sem) + w_res * Logit(p_res) + w_epi * Logit(p_ep);
-        const float p_obs = ClampProb(Sigmoid(l_obs));
+        float p_prior = 0.5f;
+        if (!prior_map.empty())
+            p_prior = SampleBilinearFloat(prior_map, pt.x, pt.y, 0.5f);
 
-        frame.mvDynProb[i] = p_obs;
-        frame.mvStaticWeight[i] = 1.0f - p_obs;
-        frame.mvbDynOutlier[i] = (p_obs > params_.tau_drop);
+        const float L_prior = params_.rho * Logit(p_prior);
+        const float L_like = w_sem * Logit(p_sem) + w_res * Logit(p_res) + w_epi * Logit(p_ep);
+        const float L_post = L_prior + L_like;
+        const float p_post = ClampProb(Sigmoid(L_post));
+
+        frame.mvDynProb[i] = p_post;
+        frame.mvStaticWeight[i] = 1.0f - p_post;
+        frame.mvbDynOutlier[i] = (p_post > params_.tau_drop);
         if (frame.mvbDynOutlier[i]) dropped++;
 
-        mean_dyn += p_obs;
+        mean_dyn += p_post;
 
         MapPoint* pMP = frame.mvpMapPoints.size() > static_cast<size_t>(i) ? frame.mvpMapPoints[i] : nullptr;
         if (pMP && !pMP->isBad())
         {
-            pMP->UpdateDynamicProbFromObs(p_obs, params_.rho, params_.eta, params_.Lmin, params_.Lmax);
+            const char* env = std::getenv("YDM_DYN_UPDATE_MP");
+            if (env && std::string(env) == "1")
+                pMP->UpdateDynamicProbFromObs(p_post, params_.rho, params_.eta, params_.Lmin, params_.Lmax);
         }
     }
 
@@ -427,7 +506,40 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
 
     if (out_prob_map)
     {
-        if (!sem_map.empty() || !res_map.empty())
+        if (!prior_map.empty())
+        {
+            if (!sem_map.empty() || !res_map.empty())
+            {
+                const int rows = prior_map.rows;
+                const int cols = prior_map.cols;
+                cv::Mat prob(rows, cols, CV_32FC1, cv::Scalar(0.5f));
+                cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range &range){
+                    for (int y = range.start; y < range.end; ++y)
+                    {
+                        const float *prior_row = prior_map.ptr<float>(y);
+                        const float *sem_row = sem_map.empty() ? nullptr : sem_map.ptr<float>(y);
+                        const float *res_row = res_map.empty() ? nullptr : res_map.ptr<float>(y);
+                        float *out = prob.ptr<float>(y);
+                        for (int x = 0; x < cols; ++x)
+                        {
+                            const float p_prior = prior_row[x];
+                            const float ps = sem_row ? sem_row[x] : params_.p_bg;
+                            const float pr = res_row ? res_row[x] : 0.5f;
+                            const float L_prior = params_.rho * Logit(p_prior);
+                            const float L_like = w_sem * Logit(ps) + w_res * Logit(pr);
+                            const float L_post = L_prior + L_like;
+                            out[x] = ClampProb(Sigmoid(L_post));
+                        }
+                    }
+                });
+                *out_prob_map = prob;
+            }
+            else
+            {
+                *out_prob_map = prior_map;
+            }
+        }
+        else if (!sem_map.empty() || !res_map.empty())
         {
             const int rows = (!sem_map.empty() ? sem_map.rows : res_map.rows);
             const int cols = (!sem_map.empty() ? sem_map.cols : res_map.cols);
@@ -450,16 +562,12 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
             });
             *out_prob_map = prob;
         }
-        else if (!in.prob_prev.empty() && !in.flow_prev_to_cur.empty())
-        {
-            cv::Mat warp;
-            WarpProbability(in.prob_prev, in.flow_prev_to_cur, warp);
-            DecayProbability(warp, params_.warp_decay);
-            *out_prob_map = warp;
-        }
         else
         {
-            *out_prob_map = cv::Mat();
+            if (!in.cur_gray.empty())
+                *out_prob_map = cv::Mat(in.cur_gray.size(), CV_32FC1, cv::Scalar(0.5f));
+            else
+                *out_prob_map = cv::Mat();
         }
     }
 
@@ -474,12 +582,14 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         stats->w_res = w_res;
         stats->w_epi = w_epi;
         stats->f_inliers = f_inliers;
+        stats->epi_ms = epi_ms;
     }
 }
 
 void DynamicProbEstimator::WarpProbability(const cv::Mat &prob_prev,
                                            const cv::Mat &flow_prev_to_cur,
-                                           cv::Mat &prob_warp)
+                                           cv::Mat &prob_warp,
+                                           bool flow_is_prev_to_cur)
 {
     if (prob_prev.empty() || flow_prev_to_cur.empty())
     {
@@ -491,52 +601,113 @@ void DynamicProbEstimator::WarpProbability(const cv::Mat &prob_prev,
     const int cols = prob_prev.cols;
     prob_warp = cv::Mat(rows, cols, CV_32FC1, cv::Scalar(0.5f));
 
-    cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range &range){
-        for (int y = range.start; y < range.end; ++y)
+    if (flow_is_prev_to_cur)
+    {
+        cv::Mat acc(rows, cols, CV_32FC1, cv::Scalar(0.0f));
+        cv::Mat wsum(rows, cols, CV_32FC1, cv::Scalar(0.0f));
+
+        for (int y = 0; y < rows; ++y)
         {
             const cv::Vec2f *frow = flow_prev_to_cur.ptr<cv::Vec2f>(y);
-            float *out = prob_warp.ptr<float>(y);
+            const float *prow = prob_prev.ptr<float>(y);
             for (int x = 0; x < cols; ++x)
             {
                 const float fx = frow[x][0];
                 const float fy = frow[x][1];
-                const float px = static_cast<float>(x) - fx;
-                const float py = static_cast<float>(y) - fy;
-                if (px < 0.f || py < 0.f || px > cols - 1.f || py > rows - 1.f)
-                {
-                    out[x] = 0.5f;
+                const float cx = static_cast<float>(x) + fx;
+                const float cy = static_cast<float>(y) + fy;
+                if (cx < 0.f || cy < 0.f || cx > cols - 1.f || cy > rows - 1.f)
                     continue;
-                }
-                const int x0 = static_cast<int>(px);
-                const int y0 = static_cast<int>(py);
+
+                const int x0 = static_cast<int>(cx);
+                const int y0 = static_cast<int>(cy);
                 const int x1 = std::min(x0 + 1, cols - 1);
                 const int y1 = std::min(y0 + 1, rows - 1);
-                const float dx = px - x0;
-                const float dy = py - y0;
+                const float dx = cx - x0;
+                const float dy = cy - y0;
 
-                const float p00 = prob_prev.ptr<float>(y0)[x0];
-                const float p10 = prob_prev.ptr<float>(y0)[x1];
-                const float p01 = prob_prev.ptr<float>(y1)[x0];
-                const float p11 = prob_prev.ptr<float>(y1)[x1];
+                const float w00 = (1.0f - dx) * (1.0f - dy);
+                const float w10 = dx * (1.0f - dy);
+                const float w01 = (1.0f - dx) * dy;
+                const float w11 = dx * dy;
 
-                const float p0 = p00 * (1.0f - dx) + p10 * dx;
-                const float p1 = p01 * (1.0f - dx) + p11 * dx;
-                out[x] = p0 * (1.0f - dy) + p1 * dy;
+                const float p = prow[x];
+                acc.ptr<float>(y0)[x0] += p * w00;
+                acc.ptr<float>(y0)[x1] += p * w10;
+                acc.ptr<float>(y1)[x0] += p * w01;
+                acc.ptr<float>(y1)[x1] += p * w11;
+                wsum.ptr<float>(y0)[x0] += w00;
+                wsum.ptr<float>(y0)[x1] += w10;
+                wsum.ptr<float>(y1)[x0] += w01;
+                wsum.ptr<float>(y1)[x1] += w11;
             }
         }
-    });
+
+        cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range &range){
+            for (int y = range.start; y < range.end; ++y)
+            {
+                float *out = prob_warp.ptr<float>(y);
+                const float *a = acc.ptr<float>(y);
+                const float *w = wsum.ptr<float>(y);
+                for (int x = 0; x < cols; ++x)
+                {
+                    if (w[x] > 1e-6f)
+                        out[x] = a[x] / w[x];
+                }
+            }
+        });
+    }
+    else
+    {
+        cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range &range){
+            for (int y = range.start; y < range.end; ++y)
+            {
+                const cv::Vec2f *frow = flow_prev_to_cur.ptr<cv::Vec2f>(y);
+                float *out = prob_warp.ptr<float>(y);
+                for (int x = 0; x < cols; ++x)
+                {
+                    const float fx = frow[x][0];
+                    const float fy = frow[x][1];
+                    const float px = static_cast<float>(x) - fx;
+                    const float py = static_cast<float>(y) - fy;
+                    if (px < 0.f || py < 0.f || px > cols - 1.f || py > rows - 1.f)
+                    {
+                        out[x] = 0.5f;
+                        continue;
+                    }
+                    const int x0 = static_cast<int>(px);
+                    const int y0 = static_cast<int>(py);
+                    const int x1 = std::min(x0 + 1, cols - 1);
+                    const int y1 = std::min(y0 + 1, rows - 1);
+                    const float dx = px - x0;
+                    const float dy = py - y0;
+
+                    const float p00 = prob_prev.ptr<float>(y0)[x0];
+                    const float p10 = prob_prev.ptr<float>(y0)[x1];
+                    const float p01 = prob_prev.ptr<float>(y1)[x0];
+                    const float p11 = prob_prev.ptr<float>(y1)[x1];
+
+                    const float p0 = p00 * (1.0f - dx) + p10 * dx;
+                    const float p1 = p01 * (1.0f - dx) + p11 * dx;
+                    out[x] = p0 * (1.0f - dy) + p1 * dy;
+                }
+            }
+        });
+    }
 }
 
 void DynamicProbEstimator::DecayProbability(cv::Mat &prob, float gamma)
 {
     if (prob.empty()) return;
+    const float p0 = 0.5f;
     cv::parallel_for_(cv::Range(0, prob.rows), [&](const cv::Range &range){
         for (int y = range.start; y < range.end; ++y)
         {
             float *row = prob.ptr<float>(y);
             for (int x = 0; x < prob.cols; ++x)
             {
-                row[x] = std::max(0.0f, std::min(1.0f, row[x] * gamma));
+                const float p = p0 + gamma * (row[x] - p0);
+                row[x] = std::max(0.0f, std::min(1.0f, p));
             }
         }
     });

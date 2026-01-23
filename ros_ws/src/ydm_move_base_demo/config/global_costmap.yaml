@@ -5,7 +5,7 @@
 global_costmap:
   # Frames are set/overridden in the launch file.
   global_frame: map
-  robot_base_frame: camera
+  robot_base_frame: base_footprint
   update_frequency: 5.0
   publish_frequency: 2.0
   transform_tolerance: 0.2

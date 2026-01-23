@@ -1,7 +1,7 @@
 local_costmap:
   # Frames are set/overridden in the launch file.
-  global_frame: map
-  robot_base_frame: camera
+  global_frame: odom
+  robot_base_frame: base_footprint
   update_frequency: 10.0
   publish_frequency: 5.0
   transform_tolerance: 0.2
