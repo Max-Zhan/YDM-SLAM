@@ -6,7 +6,7 @@
   <arg name="cloud_in" default="/ydm/static_cloud_cam" />
 
   <!-- Performance / quality knobs (match common blog setups) -->
-  <arg name="max_range" default="-1.0" />
+  <arg name="max_range" default="5.0" />
   <arg name="latch" default="false" />
   <arg name="filter_speckles" default="true" />
 
@@ -29,8 +29,12 @@
     <!-- Drop single-voxel speckles (helps with tiny leaked edge points). -->
     <param name="filter_speckles" value="$(arg filter_speckles)" />
 
-    <!-- Optional: clamp point heights if you only care about a band (disabled by default) -->
-    <!-- <param name="pointcloud_min_z" value="-1.0" /> -->
-    <!-- <param name="pointcloud_max_z" value=" 2.0" /> -->
+    <!-- Publish a 2D projected occupancy grid for planners -->
+    <param name="publish_2d_map" value="true" />
+
+    <!-- Height filtering to remove ground and ceiling (in map frame, z-up) -->
+    <!-- TurtleBot3 camera ~0.2m above ground, filter z < 0.05m (ground) and z > 2.0m (ceiling) -->
+    <param name="pointcloud_min_z" value="0.05" />
+    <param name="pointcloud_max_z" value="2.0" />
   </node>
 </launch>

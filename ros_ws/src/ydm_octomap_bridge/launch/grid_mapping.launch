@@ -1,0 +1,64 @@
+<launch>
+  <!--
+    Grid Mapping: Builds 2D costmaps from YDM point clouds
+
+    This node subscribes to YDM point clouds (with dynamic probability encoded in alpha channel)
+    and builds both global and local 2D costmaps for navigation.
+
+    Features:
+    - Global costmap: Large fixed-size map in map frame
+    - Local costmap: Small rolling window in odom frame
+    - Dynamic probability integration: Uses alpha channel to weight occupancy updates
+    - Safety inflation: Inflates obstacles based on robot radius
+
+    Usage:
+      roslaunch ydm_octomap_bridge grid_mapping.launch
+
+    Or with custom parameters:
+      roslaunch ydm_octomap_bridge grid_mapping.launch robot_radius:=0.40
+  -->
+
+  <arg name="global_frame" default="map" />
+  <arg name="odom_frame" default="odom" />
+  <arg name="robot_base_frame" default="base_footprint" />
+  <arg name="robot_radius" default="0.30" />
+  <arg name="max_range" default="8.0" />
+
+  <node pkg="ydm_octomap_bridge" type="dynprob_grid_mapper" name="dynprob_grid_mapper" output="screen">
+    <!-- Global costmap configuration -->
+    <param name="global_frame" value="$(arg global_frame)" />
+    <param name="global_resolution" value="0.10" />
+    <param name="global_size" value="80.0" />
+
+    <!-- Local costmap configuration -->
+    <param name="local_frame" value="$(arg odom_frame)" />
+    <param name="base_frame" value="$(arg robot_base_frame)" />
+    <param name="local_resolution" value="0.05" />
+    <param name="local_size" value="6.0" />
+
+    <!-- Self-clearing radius (avoid marking robot itself as obstacle) -->
+    <param name="local_clear_radius" value="$(arg robot_radius)" />
+    <param name="global_clear_radius" value="0.45" />
+
+    <!-- Dynamic probability parameters -->
+    <param name="tau_dyn" value="2.0" />
+    <param name="dyn_block_th" value="0.65" />
+    <param name="k_dyn_global" value="90.0" />
+
+    <!-- Static occupancy sensitivity -->
+    <param name="static_w_min" value="0.10" />
+    <param name="p_hit" value="0.85" />
+    <param name="p_miss" value="0.40" />
+    <param name="p_occ_th" value="0.50" />
+    <param name="p_free_th" value="0.30" />
+
+    <!-- Safety inflation (based on robot radius) -->
+    <param name="r_inflation_static" value="$(arg robot_radius)" />
+    <param name="r_inflation_dyn_extra" value="0.10" />
+    <param name="inflation_cost_lethal" value="100" />
+
+    <!-- Update rate and sensor range -->
+    <param name="update_rate_hz" value="5.0" />
+    <param name="max_range" value="$(arg max_range)" />
+  </node>
+</launch>

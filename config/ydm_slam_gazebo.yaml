@@ -1,0 +1,167 @@
+# YDM-SLAM Configuration for Gazebo Simulation
+# This file centralizes all YDM_* environment variables
+# Usage: source config/load_ydm_config.sh gazebo
+
+# ========================================
+# Core SLAM Configuration
+# ========================================
+slam:
+  vocab_path: "Vocabulary/ORBvoc.txt"
+  settings_path: "Examples/RGB-D/RealSense_D435i.yaml"
+
+  # Camera topics (Gazebo RealSense plugin)
+  rgb_topic: "/realsense_gazebo_plugin/camera/color/image_raw"
+  depth_topic: "/realsense_gazebo_plugin/camera/depth/image_raw"
+  queue_size: 10
+
+# ========================================
+# YOLO Detection
+# ========================================
+yolo:
+  model_path: "models/yolo11s-seg.onnx"
+  conf_threshold: 0.5
+  nms_threshold: 0.45
+  mask_threshold: 0.5
+  force_yolo_only_frames: 0
+
+# ========================================
+# FlowNet Configuration
+# ========================================
+flownet:
+  model_path: "FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
+  kind: "FASTFLOWNET"
+  async: true
+  residual_iterations: 5
+
+  # Flow smoothing
+  smooth: true
+  consistency: false
+  consistency_mode: "KEEP"
+  consistency_threshold: 3.0
+
+# ========================================
+# Dynamic Probability
+# ========================================
+dynamic_prob:
+  # Observation scheduling
+  obs_stride: 2
+  obs_warmup_frames: 30
+  verify_debug_only: 0
+
+  # Culling
+  tau_drop: 0.55
+  cull_mode: "soft"
+
+  # Background peeling (DIO-SLAM style)
+  bg_peel: true
+  bg_peel_iters: 5
+  bg_peel_stride: 4
+  bg_peel_sigma_scale: 6
+  bg_peel_min_px: 3.0
+  bg_peel_huber_delta: 5.0
+  bg_peel_min_inlier_ratio: 0.3
+
+  # Temporal smoothing
+  ref_temporal: true
+  ref_alpha_on: 0.40
+  ref_alpha_off: 0.08
+  ref_p_on: 0.60
+  ref_p_off: 0.40
+  ref_ttl: 2
+  ref_vote3: true
+
+  # Refinement
+  overlap_dynamic_th: 0.2
+  refine_dilate: 7
+
+  # Logging
+  log: false
+  log_path: "/tmp/ydm_dynprob.log"
+  mask_stats: true
+
+# ========================================
+# ROS Integration
+# ========================================
+ros:
+  enabled: true
+  publish_tf: false  # Gazebo publishes TF, avoid conflicts
+  camera_frame: "rgbd_camera_color_optical_frame"
+  transform_mode: "CAMERA_OPTICAL"
+
+  # TF/Pose publishing
+  tf_rate_hz: 10
+  map_rate_hz: 2
+
+  # Point cloud publishing
+  pcd_dump_dynamic: false
+  pcd_global: true
+  pcd_rebuild_on_map_update: true
+  pcd_rebuild_stride: 3
+  pcd_rebuild_on_kf: false
+  pcd_rebuild_kf_stride: 0
+  pcd_pixel_stride: 2
+
+# ========================================
+# Depth Filtering
+# ========================================
+depth:
+  min_depth: 0.1  # meters
+  max_depth: 4.8  # meters (match RealSense D435 specs)
+  free_cloud_range: 4.8
+
+  # Edge filtering
+  edge_threshold: 0.15
+  valid_erode: 2
+  bg_grad_threshold: 10
+
+# ========================================
+# Visualization
+# ========================================
+visualization:
+  view_debug: false
+  view_debug_every: 1
+  view_residual_max: 50
+  view_flow_max: 15
+  view_debug_save: false
+  draw_dynprob: true
+
+# ========================================
+# Performance
+# ========================================
+performance:
+  timing: true
+  timing_window: 10
+  pipeline_profile: false
+  pipeline_profile_every: 30
+
+  # Residual reuse (optimization)
+  residual_reuse: true
+  residual_warp_reuse: true
+  residual_max_reuse: true
+  verify_use_reused_motion: true
+  flow_force_prev: true
+
+  # Debug
+  debug_sched: true
+  debug_dynamic: false
+  verbose: false
+  ref_debug: true
+
+# ========================================
+# Navigation Configuration
+# ========================================
+navigation:
+  enable_octomap: true
+  enable_keyboard: true
+  frame_id: "map"
+  odom_frame: "odom"
+
+  # Planner selection
+  use_ydm_inflated: false  # Use VoxelLayer instead of pre-computed inflated maps
+  use_teb: true            # Use TEB local planner (vs TrajectoryPlanner)
+  use_ydm_global_planner: true  # Use YdmThetaStar (vs Navfn)
+  use_move_base_flex: true
+
+  # Exploration
+  explorer_planner_type: "thetastar"
+  enable_frontier_explorer: false

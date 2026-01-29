@@ -561,6 +561,9 @@ public:
     // 生成的点云数据
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr mptrPointCloud;
 
+    // 可选：静态语义点云（仅静态+高置信语义）
+    pcl::PointCloud<pcl::PointXYZRGBA>::Ptr mptrPointCloudSemantic;
+
     // 可选：仅动态物体点云（用于语义/动态层展示，不参与静态地图）
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr mptrPointCloudDynamic;
 
@@ -571,6 +574,11 @@ public:
     std::vector<cv::Mat> mvDynamicMask;
     std::vector<cv::Rect2i> mvDynamicArea;
     cv::Mat mDynProbMap; // CV_32FC1
+
+    // 语义实例信息（YOLO）
+    cv::Mat mInstanceIdMask;            // CV_32SC1
+    std::vector<int> mvInstanceClassIds;
+    std::vector<float> mvInstanceScores;
 
 
 };

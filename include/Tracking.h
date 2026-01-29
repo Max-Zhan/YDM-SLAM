@@ -433,6 +433,7 @@ protected:
     
     // Point Cloud Mapping
     PointCloudMapping* mpPointCloudMapping;
+    int mnLastPcdRebuildMapChange = -1;
 
     //Atlas
     Atlas* mpAtlas;

@@ -29,6 +29,7 @@
 #include <iomanip>
 #include <sstream>
 #include <cerrno>
+#include <algorithm>
 #include <sys/stat.h>
 
 #ifdef YDM_WITH_ROS
@@ -37,6 +38,26 @@
 
 namespace ORB_SLAM3
 {
+
+namespace {
+inline void LabelToRgb(int label_id, uint8_t &r, uint8_t &g, uint8_t &b)
+{
+    static const uint8_t kLut[][3] = {
+        {220, 20, 60},   {0, 128, 0},    {0, 0, 128},   {255, 165, 0},
+        {128, 0, 128},   {0, 128, 128},  {255, 215, 0}, {70, 130, 180},
+        {199, 21, 133},  {255, 105, 180},{34, 139, 34}, {255, 69, 0},
+        {65, 105, 225},  {210, 105, 30}, {0, 191, 255}, {154, 205, 50},
+        {255, 140, 0},   {147, 112, 219},{0, 255, 255}, {255, 0, 255}
+    };
+    const int lut_size = static_cast<int>(sizeof(kLut) / sizeof(kLut[0]));
+    int idx = label_id;
+    if (idx < 0) idx = -idx;
+    idx = idx % lut_size;
+    r = kLut[idx][0];
+    g = kLut[idx][1];
+    b = kLut[idx][2];
+}
+} // namespace
 
 PointCloudMapping::PointCloudMapping(double resolution_, double meank_, double thresh_, double depthMapFactor_)
     : mabIsUpdating(false), mDepthMapFactor(depthMapFactor_)
@@ -140,6 +161,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
         return;
     
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloud(new pcl::PointCloud<pcl::PointXYZRGBA>);
+    pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloudSemantic(new pcl::PointCloud<pcl::PointXYZRGBA>);
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloudDynamic(new pcl::PointCloud<pcl::PointXYZRGBA>);
     pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pPointCloudFree(new pcl::PointCloud<pcl::PointXYZRGBA>);
     
@@ -171,13 +193,13 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
         }
     }
 
-    // Depth range filter (meters)
-    float minDepth = 0.05f;
-    float maxDepth = 6.0f;
+    // Depth range filter (meters) - match camera specs (0.1m - 5.0m)
+    float minDepth = 0.1f;
+    float maxDepth = 5.0f;
     if (const char* e = std::getenv("YDM_PCD_MIN_DEPTH")) { try { minDepth = std::stof(std::string(e)); } catch(...) {} }
     if (const char* e = std::getenv("YDM_PCD_MAX_DEPTH")) { try { maxDepth = std::stof(std::string(e)); } catch(...) {} }
     if (minDepth < 0.0f) minDepth = 0.0f;
-    if (maxDepth <= 0.0f) maxDepth = 6.0f;
+    if (maxDepth <= 0.0f) maxDepth = 5.0f;
 
     // Free-space ray endpoint sampling (for clearing-only cloud)
     int freeStride = 6;
@@ -206,6 +228,20 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     {
         if (std::string(e) == "1") dumpDynamic = true;
     }
+
+    // Semantic thresholds
+    float semConfTh = 0.5f;
+    if (const char* e = std::getenv("YDM_SEM_CONF_TH")) { try { semConfTh = std::stof(std::string(e)); } catch(...) {} }
+    float semWStaticMin = 0.5f;
+    if (const char* e = std::getenv("YDM_SEM_W_STATIC_MIN")) { try { semWStaticMin = std::stof(std::string(e)); } catch(...) {} }
+    if (semConfTh < 0.0f) semConfTh = 0.0f;
+    if (semConfTh > 1.0f) semConfTh = 1.0f;
+    if (semWStaticMin < 0.0f) semWStaticMin = 0.0f;
+    if (semWStaticMin > 1.0f) semWStaticMin = 1.0f;
+
+    const bool has_instance_mask = (!kf->mInstanceIdMask.empty() &&
+                                    kf->mInstanceIdMask.type() == CV_32SC1 &&
+                                    kf->mInstanceIdMask.size() == kf->imDepth.size());
 
         // Optional: dilate dynamic mask (reduce boundary leakage)
         int dynamicDilate = 7;
@@ -349,6 +385,32 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
             }
             p.a = static_cast<uint8_t>(std::max(0.0f, std::min(1.0f, w_static)) * 255.0f);
 
+            // Semantic point cloud (static + high-confidence semantic only)
+            if (!isDynamic && has_instance_mask && w_static >= semWStaticMin)
+            {
+                const int inst_id = kf->mInstanceIdMask.ptr<int>(m)[n];
+                if (inst_id > 0)
+                {
+                    const int idx = inst_id - 1;
+                    if (idx >= 0 && idx < static_cast<int>(kf->mvInstanceClassIds.size()) &&
+                        idx < static_cast<int>(kf->mvInstanceScores.size()))
+                    {
+                        const float conf = kf->mvInstanceScores[idx];
+                        const int label_id = kf->mvInstanceClassIds[idx];
+                        if (conf > semConfTh && label_id >= 0)
+                        {
+                            pcl::PointXYZRGBA ps = p;
+                            uint8_t r = 0, g = 0, b = 0;
+                            LabelToRgb(label_id, r, g, b);
+                            ps.r = r;
+                            ps.g = g;
+                            ps.b = b;
+                            pPointCloudSemantic->points.push_back(ps);
+                        }
+                    }
+                }
+            }
+
             if (isDynamic)
             {
                 if (dumpDynamic)
@@ -370,12 +432,17 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     pPointCloudDynamic->width = pPointCloudDynamic->points.size();
     pPointCloudDynamic->is_dense = true;
 
+    pPointCloudSemantic->height = 1;
+    pPointCloudSemantic->width = pPointCloudSemantic->points.size();
+    pPointCloudSemantic->is_dense = true;
+
     pPointCloudFree->height = 1;
     pPointCloudFree->width = pPointCloudFree->points.size();
     pPointCloudFree->is_dense = true;
     
     // 保存到关键帧
     kf->mptrPointCloud = pPointCloud;
+    kf->mptrPointCloudSemantic = pPointCloudSemantic;
     kf->mptrPointCloudDynamic = pPointCloudDynamic;
     kf->mptrPointCloudFree = pPointCloudFree;
 }
@@ -385,6 +452,31 @@ void PointCloudMapping::viewer()
     // pcl::visualization::CloudViewer viewer("PointCloud"); // Optional: Enable if PCL window is desired
     const bool enableGlobalMerge = (std::getenv("YDM_PCD_GLOBAL") && std::string(std::getenv("YDM_PCD_GLOBAL")) == "1");
     const bool dumpDynamic = (std::getenv("YDM_PCD_DUMP_DYNAMIC") && std::string(std::getenv("YDM_PCD_DUMP_DYNAMIC")) == "1");
+#ifdef YDM_WITH_ROS
+    const bool rebuildOnKf = (std::getenv("YDM_PCD_REBUILD_ON_KF") && std::string(std::getenv("YDM_PCD_REBUILD_ON_KF")) == "1");
+    int rebuildKfStride = 5;
+    if (const char* env = std::getenv("YDM_PCD_REBUILD_KF_STRIDE"))
+    {
+        try { rebuildKfStride = std::max(1, std::stoi(std::string(env))); } catch (...) { rebuildKfStride = 5; }
+    }
+    int rebuildKfCounter = 0;
+#endif
+#ifdef YDM_WITH_ROS
+    const bool publishGlobalMap = !(std::getenv("YDM_ROS_PUBLISH_GLOBAL_MAP") && std::string(std::getenv("YDM_ROS_PUBLISH_GLOBAL_MAP")) == "0");
+    int globalMapStride = 5;
+    if (const char* e = std::getenv("YDM_ROS_GLOBAL_MAP_STRIDE"))
+    {
+        try
+        {
+            globalMapStride = std::max(1, std::stoi(std::string(e)));
+        }
+        catch (...)
+        {
+            globalMapStride = 5;
+        }
+    }
+    int globalMapCounter = 0;
+#endif
     // Default: dump one PCD every N keyframes (to reduce IO)
     const int dumpStride = 5;
     bool ensuredDir = false;
@@ -443,13 +535,16 @@ void PointCloudMapping::viewer()
             Eigen::Matrix4f Twc_f = pKF->GetPoseInverse().matrix();
             pcl::transformPointCloud(*(pKF->mptrPointCloud), *p, Twc_f);
 
+#ifdef YDM_WITH_ROS
+            const double stamp_sec = pKF->mTimeStamp;
+            pcl::PointCloud<pcl::PointXYZRGBA>::Ptr global_snapshot;
+#endif
+
             // Native ROS publish (optional): publish per-keyframe clouds for online OctoMap/costmap.
 #ifdef YDM_WITH_ROS
             const bool ydm_ros = (std::getenv("YDM_ROS") && std::string(std::getenv("YDM_ROS")) == "1");
             if(ydm_ros)
             {
-                const double stamp_sec = pKF->mTimeStamp;
-
                 // Camera-frame clouds (no transform): for clearing in costmap/octomap.
                 const pcl::PointCloud<pcl::PointXYZRGBA>* dyn_cam = nullptr;
                 const pcl::PointCloud<pcl::PointXYZRGBA>* free_cam = nullptr;
@@ -458,8 +553,13 @@ void PointCloudMapping::viewer()
                 if(pKF->mptrPointCloudFree && !pKF->mptrPointCloudFree->empty())
                     free_cam = pKF->mptrPointCloudFree.get();
 
+                const pcl::PointCloud<pcl::PointXYZRGBA>* sem_cam = nullptr;
+                if(pKF->mptrPointCloudSemantic && !pKF->mptrPointCloudSemantic->empty())
+                    sem_cam = pKF->mptrPointCloudSemantic.get();
+
                 ORB_SLAM3::RosBridge::Instance().PublishCameraCloud(
                     *(pKF->mptrPointCloud),
+                    sem_cam,
                     dyn_cam,
                     free_cam,
                     pKF->GetPoseInverse(),
@@ -544,10 +644,43 @@ void PointCloudMapping::viewer()
                 // Add new points to global map
                 *globalMap += *p;
 
+#ifdef YDM_WITH_ROS
+                if (ydm_ros && enableGlobalMerge && publishGlobalMap)
+                {
+                    if (globalMapStride <= 1 || (globalMapCounter++ % globalMapStride) == 0)
+                    {
+                        if (globalMap && !globalMap->empty())
+                        {
+                            global_snapshot.reset(new pcl::PointCloud<pcl::PointXYZRGBA>(*globalMap));
+                        }
+                    }
+                }
+#endif
+
                 // NOTE: We intentionally avoid running a VoxelGrid filter on the entire
                 // global cloud on every keyframe. Some PCL builds are prone to rare crashes
                 // here (alignment/ABI issues). Downsample offline if needed.
             }
+#ifdef YDM_WITH_ROS
+            if (global_snapshot && !global_snapshot->empty())
+            {
+                ORB_SLAM3::RosBridge::Instance().PublishMapCloud(*global_snapshot, nullptr, stamp_sec);
+            }
+#endif
+
+#ifdef YDM_WITH_ROS
+            if (rebuildOnKf)
+            {
+                if (rebuildKfStride <= 1 || (rebuildKfCounter++ % rebuildKfStride) == 0)
+                {
+                    Map* pMap = pKF->GetMap();
+                    if (pMap)
+                    {
+                        updatecloud(*pMap);
+                    }
+                }
+            }
+#endif
         }
         
         // viewer.showCloud(globalMap); // Optional visualization

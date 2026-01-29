@@ -40,6 +40,7 @@ KeyFrame::KeyFrame():
         NLeft(0),NRight(0), mnNumberOfOpt(0), mbHasVelocity(false)
 {
     mptrPointCloud = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
+    mptrPointCloudSemantic = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
     mptrPointCloudDynamic = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
     mptrPointCloudFree = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
 }
@@ -62,7 +63,9 @@ KeyFrame::KeyFrame(Frame &F, Map *pMap, KeyFrameDatabase *pKFDB):
     mpCamera(F.mpCamera), mpCamera2(F.mpCamera2),
     mvLeftToRightMatch(F.mvLeftToRightMatch),mvRightToLeftMatch(F.mvRightToLeftMatch), mTlr(F.GetRelativePoseTlr()),
     mvKeysRight(F.mvKeysRight), NLeft(F.Nleft), NRight(F.Nright), mTrl(F.GetRelativePoseTrl()), mnNumberOfOpt(0), mbHasVelocity(false),
-    mvDynamicMask(F.mvDynamicMask), mvDynamicArea(F.mvDynamicArea), mDynProbMap(F.mDynProbMap.clone())
+    mvDynamicMask(F.mvDynamicMask), mvDynamicArea(F.mvDynamicArea), mDynProbMap(F.mDynProbMap.clone()),
+    mInstanceIdMask(F.mInstanceIdMask.empty() ? cv::Mat() : F.mInstanceIdMask.clone()),
+    mvInstanceClassIds(F.mvInstanceClassIds), mvInstanceScores(F.mvInstanceScores)
 {
     mnId=nNextId++;
 
@@ -99,6 +102,7 @@ KeyFrame::KeyFrame(Frame &F, Map *pMap, KeyFrameDatabase *pKFDB):
     
     // 初始化点云指针
     mptrPointCloud = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
+    mptrPointCloudSemantic = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
     mptrPointCloudDynamic = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
     mptrPointCloudFree = pcl::PointCloud<pcl::PointXYZRGBA>::Ptr(new pcl::PointCloud<pcl::PointXYZRGBA>);
 }

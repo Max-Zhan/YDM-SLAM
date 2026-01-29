@@ -74,21 +74,21 @@ Visualization Manager:
     - Class: rviz/Map
       Enabled: true
       Name: Local Costmap
-      Topic: /move_base/local_costmap/costmap
+      Topic: /move_base_flex/local_costmap/costmap
       Alpha: 0.7
       Color Scheme: costmap
 
     - Class: rviz/Map
       Enabled: true
       Name: Global Costmap
-      Topic: /move_base/global_costmap/costmap
+      Topic: /move_base_flex/global_costmap/costmap
       Alpha: 0.35
       Color Scheme: costmap
 
     - Class: rviz/Path
       Enabled: true
       Name: Global Plan
-      Topic: /move_base/NavfnROS/plan
+      Topic: /move_base_flex/get_path/result/path
       Color: 0; 255; 0
       Line Style: Lines
       Line Width: 0.03
@@ -96,7 +96,7 @@ Visualization Manager:
     - Class: rviz/Path
       Enabled: true
       Name: Local Plan
-      Topic: /move_base/TrajectoryPlannerROS/local_plan
+      Topic: /move_base_flex/exe_path/result/path
       Color: 255; 165; 0
       Line Style: Lines
       Line Width: 0.03

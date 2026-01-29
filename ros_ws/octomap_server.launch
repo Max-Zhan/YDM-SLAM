@@ -22,8 +22,8 @@
     
     <!-- ✅ 坐标系配置 -->
     <param name="frame_id" value="map" type="string"/>
-    <param name="sensor_frame_id" value="camera" type="string"/>
-    <!-- 注意：camera frame需要与YDM-SLAM的YDM_ROS_CAMERA_FRAME一致 -->
+    <param name="sensor_frame_id" value="ydm_camera" type="string"/>
+    <!-- 注意：需要与YDM-SLAM的YDM_ROS_CAMERA_FRAME一致（Gazebo建议用ydm_camera避免TF冲突） -->
     
     <!-- ✅ 过滤参数 -->
     <param name="filter_ground" value="false" type="bool"/>

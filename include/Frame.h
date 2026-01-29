@@ -250,6 +250,11 @@ public:
     std::vector<cv::Mat> mvDynamicMask;
     std::vector<cv::Rect2i> mvDynamicArea;
 
+    // Semantic instance outputs (YOLO)
+    cv::Mat mInstanceIdMask;            // CV_32SC1, 0=bg, 1..N instance id
+    std::vector<int> mvInstanceClassIds;
+    std::vector<float> mvInstanceScores;
+
     // Dynamic probability (per-feature)
     std::vector<float> mvDynProb;
     std::vector<float> mvStaticWeight;

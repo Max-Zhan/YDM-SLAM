@@ -2,6 +2,7 @@
 
 #include "RosBridge.h"
 
+#include <cmath>
 #include <cstdlib>
 
 #include <pcl_conversions/pcl_conversions.h>
@@ -12,12 +13,10 @@ namespace ORB_SLAM3 {
 
 namespace {
 ros::Time SelectStamp(double timestamp_sec) {
-    if (timestamp_sec > 0.0) {
-        const char* force_kf = std::getenv("YDM_ROS_USE_KF_TIME");
-        if ((force_kf && std::string(force_kf) == "1") || ros::Time::isSimTime()) {
-            return ros::Time(timestamp_sec);
-        }
-    }
+    // CRITICAL FIX for Gazebo sim_time mismatch: Always use ros::Time::now() to avoid stale stamps.
+    // When /use_sim_time=true, ros::Time::now() returns /clock (current Gazebo time).
+    // Using image timestamp can cause multi-minute skew if data is replayed/paused, breaking TF lookups.
+    (void)timestamp_sec; // Suppress unused warning
     return ros::Time::now();
 }
 } // namespace
@@ -48,6 +47,7 @@ void RosBridge::EnsureInit() {
 
     // Latch point clouds so late subscribers can still get the last frame.
     pub_static_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_cam", 1, true);
+    pub_static_semantic_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_semantic_cloud_cam", 1, true);
     pub_dynamic_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud_cam", 1, true);
     pub_free_space_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/free_space_cloud_cam", 1, true);
     pub_static_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_map", 1, true);
@@ -55,6 +55,7 @@ void RosBridge::EnsureInit() {
     pub_pose_ = nh_->advertise<geometry_msgs::PoseStamped>("/ydm/camera_pose", 1);
 
     StartTfKeepalive();
+    StartMapKeepalive();
 
     initialized_ = true;
 }
@@ -133,6 +134,8 @@ void RosBridge::EncodeDynProbToIntensity(pcl::PointCloud<pcl::PointXYZRGBA>& clo
 }
 
 void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
+    const bool publish_tf = !(std::getenv("YDM_ROS_PUBLISH_TF") && std::string(std::getenv("YDM_ROS_PUBLISH_TF")) == "0");
+
     const Eigen::Matrix3f R = R_orb_to_ros();
 
     const Eigen::Matrix3f Rwc_orb = Twc_orb.rotationMatrix();
@@ -158,7 +161,9 @@ void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
     tfm.transform.rotation.z = q.z();
     tfm.transform.rotation.w = q.w();
 
-    tf_br_.sendTransform(tfm);
+    if (publish_tf) {
+        tf_br_.sendTransform(tfm);
+    }
 
     geometry_msgs::PoseStamped pose;
     pose.header = tfm.header;
@@ -201,8 +206,40 @@ void RosBridge::TfKeepaliveLoop(double rate_hz) {
     }
 }
 
+void RosBridge::StartMapKeepalive() {
+    if (map_keepalive_running_) return;
+    double rate_hz = 0.0;
+    if (const char* env = std::getenv("YDM_ROS_MAP_RATE_HZ")) {
+        try { rate_hz = std::stod(std::string(env)); } catch (...) { rate_hz = 0.0; }
+    }
+    if (rate_hz <= 0.0) return;
+
+    map_keepalive_running_ = true;
+    map_keepalive_thread_ = std::thread(&RosBridge::MapKeepaliveLoop, this, rate_hz);
+    map_keepalive_thread_.detach();
+}
+
+void RosBridge::MapKeepaliveLoop(double rate_hz) {
+    ros::Rate rate(rate_hz);
+    while (ros::ok() && map_keepalive_running_) {
+        sensor_msgs::PointCloud2 msg;
+        bool has_msg = false;
+        {
+            std::lock_guard<std::mutex> lock(map_keepalive_mutex_);
+            has_msg = has_last_static_map_;
+            if (has_msg) msg = last_static_map_msg_;
+        }
+        if (has_msg) {
+            msg.header.stamp = ros::Time::now();
+            pub_static_map_.publish(msg);
+        }
+        rate.sleep();
+    }
+}
+
 void RosBridge::PublishCameraCloud(
     const pcl::PointCloud<pcl::PointXYZRGBA>& static_cam_orb,
+    const pcl::PointCloud<pcl::PointXYZRGBA>* static_semantic_cam_orb,
     const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_cam_orb,
     const pcl::PointCloud<pcl::PointXYZRGBA>* free_space_cam_orb,
     const Sophus::SE3f& Twc_orb,
@@ -242,6 +279,15 @@ void RosBridge::PublishCameraCloud(
     msg.header.stamp = stamp;
     msg.header.frame_id = frame_id_camera_;
     pub_static_.publish(msg);
+
+    if (static_semantic_cam_orb && !static_semantic_cam_orb->empty())
+    {
+        sensor_msgs::PointCloud2 msgs;
+        pcl::toROSMsg(*static_semantic_cam_orb, msgs);
+        msgs.header.stamp = stamp;
+        msgs.header.frame_id = frame_id_camera_;
+        pub_static_semantic_.publish(msgs);
+    }
 
     if (dynamic_cam_orb && !dynamic_cam_orb->empty()) {
         sensor_msgs::PointCloud2 msgd;
@@ -293,6 +339,11 @@ void RosBridge::PublishMapCloud(
     msg.header.stamp = stamp;
     msg.header.frame_id = frame_id_map_;
     pub_static_map_.publish(msg);
+    {
+        std::lock_guard<std::mutex> lock(map_keepalive_mutex_);
+        last_static_map_msg_ = msg;
+        has_last_static_map_ = true;
+    }
 
     if (dynamic_map_orb && !dynamic_map_orb->empty()) {
         pcl::PointCloud<pcl::PointXYZRGBA> cloud_dyn_ros;
@@ -315,6 +366,24 @@ void RosBridge::PublishMapCloud(
         msgd.header.stamp = stamp;
         msgd.header.frame_id = frame_id_map_;
         pub_dynamic_map_.publish(msgd);
+    }
+}
+
+void RosBridge::PublishPose(const Sophus::SE3f& Twc_orb, double timestamp_sec) {
+    EnsureInit();
+    if (!IsReady()) return;
+
+    const ros::Time stamp = SelectStamp(timestamp_sec);
+    
+    // Call the internal private method to do the actual broadcasting
+    PublishTF(Twc_orb, stamp);
+
+    // Update keepalive state so the thread has the latest pose
+    {
+        std::lock_guard<std::mutex> lock(tf_keepalive_mutex_);
+        last_twc_orb_ = Twc_orb;
+        last_stamp_ = stamp;
+        has_last_twc_ = true;
     }
 }
 

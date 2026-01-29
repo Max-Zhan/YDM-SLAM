@@ -77,6 +77,23 @@ build_project() {
 	fi
 }
 
+build_ros_ws() {
+	echo "Building ROS workspace (ros_ws) ..."
+	cd "$ROOT_DIR/ros_ws"
+	catkin_make
+	
+	# Ensure ydm_exploration_planner is built (catkin sometimes misses it)
+	if [[ -d "$ROOT_DIR/ros_ws/src/ydm_exploration_planner" ]]; then
+		echo "Ensuring ydm_exploration_planner is built..."
+		mkdir -p "$ROOT_DIR/ros_ws/build/ydm_exploration_planner"
+		cd "$ROOT_DIR/ros_ws/build/ydm_exploration_planner"
+		cmake ../../src/ydm_exploration_planner \
+			-DCATKIN_DEVEL_PREFIX=../../devel \
+			-DCATKIN_ENABLE_TESTING=OFF
+		make -j4
+	fi
+}
+
 if [[ "$BUILD_MODE" == "rgbd" ]]; then
 	# RGB-D only: keep it fast and incremental.
 	SKIP_THIRDPARTY=1
@@ -91,6 +108,10 @@ fi
 build_vocab
 
 build_project
+
+if [[ "$WITH_ROS" == "1" ]]; then
+	build_ros_ws
+fi
 
 exit 0
 

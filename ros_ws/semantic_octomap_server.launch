@@ -1,0 +1,35 @@
+<launch>
+  <!-- Semantic OctoMap Server (ColorOcTree) -->
+  <node pkg="octomap_server" type="octomap_server_node" name="semantic_octomap_server" output="screen">
+
+    <!-- ✅ Enable ColorOcTree -->
+    <param name="colored_map" value="true" type="bool"/>
+
+    <!-- ✅ Input: static semantic cloud -->
+    <remap from="cloud_in" to="/ydm/static_semantic_cloud_cam"/>
+
+    <!-- ✅ Sensor model -->
+    <param name="sensor_model/max_range" value="6.0" type="double"/>
+    <param name="sensor_model/hit" value="0.7" type="double"/>
+    <param name="sensor_model/miss" value="0.4" type="double"/>
+
+    <!-- ✅ OctoMap resolution -->
+    <param name="resolution" value="0.10" type="double"/>
+
+    <!-- ✅ Frames -->
+    <param name="frame_id" value="map" type="string"/>
+    <param name="sensor_frame_id" value="camera" type="string"/>
+
+    <!-- ✅ Filters -->
+    <param name="filter_ground" value="false" type="bool"/>
+    <param name="filter_speckles" value="true" type="bool"/>
+    <param name="compress_map" value="true" type="bool"/>
+
+    <!-- ✅ Outputs (avoid collision with occupancy octomap) -->
+    <remap from="octomap_binary" to="/ydm/semantic_octomap_binary"/>
+    <remap from="octomap_full" to="/ydm/semantic_octomap_full"/>
+    <remap from="occupied_cells_vis_array" to="/ydm/semantic_octomap_occupied"/>
+    <remap from="free_cells_vis_array" to="/ydm/semantic_octomap_free"/>
+    <remap from="projected_map" to="/ydm/semantic_projected_map"/>
+  </node>
+</launch>

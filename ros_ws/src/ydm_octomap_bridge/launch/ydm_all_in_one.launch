@@ -1,8 +1,35 @@
 <launch>
+  <!--
+    ⚠️  注意：此文件已被模块化启动方式替代（run_gazebo_turtlebot.sh）
+
+    推荐使用：./run_gazebo_turtlebot.sh（支持模块化控制）
+    传统方式：roslaunch ydm_octomap_bridge ydm_all_in_one.launch
+
+    保留此文件用于：
+    - 向后兼容
+    - 快速测试
+    - 不需要模块化控制的场景
+  -->
+
   <!-- One-shot bringup: OctoMap + move_base demo + RViz -->
 
   <arg name="frame_id" default="map" />
   <arg name="robot_base_frame" default="base_footprint" />
+  <arg name="camera_frame" default="ydm_camera" />
+  <arg name="odom_frame" default="odom" />
+
+  <!-- For dataset playback (no robot TF), you may need static TFs. For Gazebo, leave these false. -->
+  <arg name="enable_static_map_to_odom_tf" default="false" />
+  <arg name="enable_static_base_to_camera_tf" default="false" />
+  <arg name="enable_map_odom_bridge" default="true" />
+  <arg name="enable_dynprob_grid_mapper" default="true" />
+  <arg name="enable_frontier_explorer" default="true" />
+  <arg name="enable_teb_fail_monitor" default="false" />
+  <!-- Frontier explorer planning backend:
+       - thetastar/rrtstar: pre-check reachability on costmap, reduces recovery spinning
+       - move_base: publish goals only (move_base/MBF does planning)
+  -->
+  <arg name="explorer_planner_type" default="thetastar" />
 
   <!-- OctoMap settings -->
   <arg name="octomap_resolution" default="0.10" />
@@ -10,8 +37,26 @@
   <arg name="octomap_max_range" default="8.0" />
   <arg name="octomap_filter_speckles" default="true" />
 
-  <!-- move_base settings -->
+  <!-- move_base / move_base_flex settings -->
+  <arg name="use_move_base_flex" default="true" />
   <arg name="cmd_vel_topic" default="/cmd_vel" />
+  <arg name="use_ydm_inflated" default="true" />
+  <arg name="use_teb" default="false" />
+  <arg name="use_ydm_global_planner" default="true" />
+
+  <!-- ThetaStar planner parameters -->
+  <arg name="thetastar_unknown_ratio_max" default="0.80" />
+  <arg name="thetastar_max_unk_run" default="5.0" />
+  <arg name="thetastar_unknown_total_max" default="20.0" />
+  <arg name="thetastar_free_th" default="40" />
+  <arg name="thetastar_lethal_th" default="50" />
+  <arg name="thetastar_lambda_dyn" default="20.0" />
+
+  <!-- Robot Collision Radius -->
+  <arg name="robot_radius" default="0.30" />
+
+  <!-- RViz settings -->
+  <arg name="rviz_config" default="$(find ydm_octomap_bridge)/rviz/ydm_all_in_one.rviz" />
 
   <!-- TF Tree Structure for Gazebo TurtleBot:
        YDM-SLAM publishes:     map -> camera (when tracking)
@@ -29,15 +74,36 @@
                 └─ camera (static mount)
   -->
   
-  <!-- 1. map -> odom (static, assuming no odom drift since we use SLAM) -->
-  <node pkg="tf" type="static_transform_publisher" name="map_to_odom"
-        args="0 0 0 0 0 0 map odom 100" />
+  <!-- 1. map -> odom -->
+  <group if="$(arg enable_static_map_to_odom_tf)">
+    <node pkg="tf" type="static_transform_publisher" name="map_to_odom"
+          args="0 0 0 0 0 0 $(arg frame_id) $(arg odom_frame) 100" />
+  </group>
+
+  <!-- Preferred for Gazebo: compute and publish map->odom from SLAM (map->ydm_camera) + robot TF (odom->ydm_camera). -->
+  <group if="$(arg enable_map_odom_bridge)">
+    <group unless="$(arg enable_static_map_to_odom_tf)">
+      <node pkg="ydm_octomap_bridge" type="map_odom_tf_bridge" name="map_odom_tf_bridge" output="screen">
+        <param name="map_frame" value="$(arg frame_id)" />
+        <param name="odom_frame" value="$(arg odom_frame)" />
+        <param name="camera_frame" value="$(arg camera_frame)" />
+        <param name="pose_topic" value="/ydm/camera_pose" />
+        <param name="rate_hz" value="30.0" />
+        <param name="enable_jump_filter" value="true" />
+        <param name="max_jump_trans" value="1.0" />
+        <param name="max_jump_yaw" value="1.0" />
+        <param name="future_stamp_sec" value="0.05" />
+      </node>
+    </group>
+  </group>
   
-  <!-- 2. base_footprint -> camera (camera mounted on robot) -->
+  <!-- 2. base -> camera (camera mounted on robot) -->
   <!-- Adjust x/y/z/roll/pitch/yaw based on actual camera mounting position -->
   <!-- Default: 10cm forward, 20cm up, facing forward -->
-  <node pkg="tf" type="static_transform_publisher" name="base_footprint_to_camera"
-        args="0.1 0 0.2 0 0 0 base_footprint camera 100" />
+  <group if="$(arg enable_static_base_to_camera_tf)">
+    <node pkg="tf" type="static_transform_publisher" name="base_to_camera"
+          args="0.1 0 0.2 0 0 0 $(arg robot_base_frame) $(arg camera_frame) 100" />
+  </group>
   
   <!-- Note: base_footprint -> base_link is published by Gazebo/URDF -->
 
@@ -50,15 +116,103 @@
     <arg name="filter_speckles" value="$(arg octomap_filter_speckles)" />
   </include>
 
-  <!-- Start move_base voxel-layer demo -->
-  <include file="$(find ydm_move_base_demo)/launch/move_base_ydm_demo.launch">
-    <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)" />
-    <arg name="global_frame" value="$(arg frame_id)" />
-    <arg name="local_global_frame" value="odom" />
-    <arg name="robot_base_frame" value="$(arg robot_base_frame)" />
-  </include>
+  <!-- Build 2D grids for exploration/planning (global: map, local: odom rolling window) -->
+  <group if="$(arg enable_dynprob_grid_mapper)">
+    <node pkg="ydm_octomap_bridge" type="dynprob_grid_mapper" name="dynprob_grid_mapper" output="screen">
+      <param name="global_frame" value="$(arg frame_id)" />
+      <param name="global_resolution" value="0.10" />
+      <param name="global_size" value="80.0" />
+
+      <param name="local_frame" value="$(arg odom_frame)" />
+      <param name="base_frame" value="$(arg robot_base_frame)" />
+      <param name="local_resolution" value="0.05" />
+      <param name="local_size" value="6.0" />
+      <!-- Clear just enough around the robot to avoid self-occlusion. Too large will erase nearby walls. -->
+      <param name="local_clear_radius" value="$(arg robot_radius)" />
+      <param name="global_clear_radius" value="0.45" />
+
+      <param name="tau_dyn" value="2.0" />
+      <param name="dyn_block_th" value="0.65" />
+      <param name="k_dyn_global" value="90.0" />
+
+      <!-- Static occupancy sensitivity (Tuned for denser costmap) -->
+      <param name="static_w_min" value="0.10" />
+      <param name="p_hit" value="0.85" />
+      <param name="p_miss" value="0.40" />
+      <param name="p_occ_th" value="0.50" />
+      <param name="p_free_th" value="0.30" />
+
+      <!-- Safety inflation (based on robot radius). -->
+      <param name="r_inflation_static" value="$(arg robot_radius)" />
+      <param name="r_inflation_dyn_extra" value="0.10" />
+      <param name="inflation_cost_lethal" value="100" />
+
+      <param name="update_rate_hz" value="5.0" />
+      <param name="max_range" value="$(arg octomap_max_range)" />
+    </node>
+  </group>
+
+  <!-- Frontier exploration planner (visualization + goal selection) -->
+  <group if="$(arg enable_frontier_explorer)">
+    <include file="$(find ydm_exploration_planner)/launch/ydm_exploration.launch">
+      <arg name="global_costmap_topic" value="/ydm/global_costmap_inflated" />
+      <arg name="global_static_topic" value="/ydm/global_static" />
+      <arg name="global_dyn_topic" value="/ydm/global_dyn" />
+      <arg name="map_frame" value="$(arg frame_id)" />
+      <arg name="base_frame" value="$(arg robot_base_frame)" />
+      <arg name="planner_type" value="$(arg explorer_planner_type)" />
+      <arg name="publish_move_base_goal" value="true" />
+      <arg name="move_base_goal_topic" value="/move_base_simple/goal" />
+    </include>
+  </group>
+
+  <group if="$(arg enable_teb_fail_monitor)">
+    <node pkg="ydm_exploration_planner" type="teb_fail_monitor" name="teb_fail_monitor" output="screen">
+      <param name="cmd_vel_topic" value="$(arg cmd_vel_topic)" />
+      <param name="status_topic" value="/move_base/status" />
+      <param name="local_plan_topic" value="/move_base/TebLocalPlannerROS/local_plan" />
+      <param name="fail_count_topic" value="/ydm/teb_fail_count" />
+      <param name="fail_count_threshold" value="10" />
+    </node>
+  </group>
+
+  <!-- Start move_base or move_base_flex -->
+  <group unless="$(arg use_move_base_flex)">
+    <!-- Original move_base -->
+    <include file="$(find ydm_move_base_demo)/launch/move_base_ydm_demo.launch">
+      <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)" />
+      <arg name="global_frame" value="$(arg frame_id)" />
+      <arg name="local_global_frame" value="$(arg odom_frame)" />
+      <arg name="robot_base_frame" value="$(arg robot_base_frame)" />
+      <arg name="use_ydm_inflated" value="$(arg use_ydm_inflated)" />
+      <arg name="use_teb" value="$(arg use_teb)" />
+      <arg name="use_ydm_global_planner" value="$(arg use_ydm_global_planner)" />
+    </include>
+  </group>
+
+  <group if="$(arg use_move_base_flex)">
+    <!-- move_base_flex -->
+    <include file="$(find ydm_move_base_demo)/launch/move_base_flex_ydm.launch">
+      <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)" />
+      <arg name="global_frame" value="$(arg frame_id)" />
+      <arg name="local_frame" value="$(arg odom_frame)" />
+      <arg name="robot_base_frame" value="$(arg robot_base_frame)" />
+      <arg name="use_ydm_inflated" value="$(arg use_ydm_inflated)" />
+      <arg name="use_teb" value="$(arg use_teb)" />
+      <arg name="use_ydm_global_planner" value="$(arg use_ydm_global_planner)" />
+      <arg name="global_costmap_topic" value="/ydm/global_costmap_inflated" />
+      <arg name="local_costmap_topic" value="/ydm/local_costmap_inflated" />
+      <arg name="thetastar_unknown_ratio_max" value="$(arg thetastar_unknown_ratio_max)" />
+      <arg name="thetastar_max_unk_run" value="$(arg thetastar_max_unk_run)" />
+      <arg name="thetastar_unknown_total_max" value="$(arg thetastar_unknown_total_max)" />
+      <arg name="thetastar_free_th" value="$(arg thetastar_free_th)" />
+      <arg name="thetastar_lethal_th" value="$(arg thetastar_lethal_th)" />
+      <arg name="thetastar_lambda_dyn" value="$(arg thetastar_lambda_dyn)" />
+      <arg name="robot_radius" value="$(arg robot_radius)" />
+    </include>
+  </group>
 
   <!-- RViz (combined view) -->
   <node pkg="rviz" type="rviz" name="rviz" output="screen"
-        args="-d $(find ydm_octomap_bridge)/rviz/ydm_all_in_one.rviz" />
+      args="-d $(arg rviz_config)" />
 </launch>

@@ -37,6 +37,10 @@
 #include "YoloDetect.h"
 #include "PointCloudMapping.h"
 
+#ifdef YDM_WITH_ROS
+#include "RosBridge.h"
+#endif
+
 
 namespace ORB_SLAM3
 {
@@ -368,6 +372,15 @@ Sophus::SE3f System::TrackStereo(const cv::Mat &imLeft, const cv::Mat &imRight, 
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
 
+#ifdef YDM_WITH_ROS
+    // Publish TF if tracking is valid (30Hz real-time update)
+    if(mTrackingState == Tracking::OK)
+    {
+        Sophus::SE3f Twc = Tcw.inverse();
+        RosBridge::Instance().PublishPose(Twc, timestamp);
+    }
+#endif
+
     return Tcw;
 }
 
@@ -463,6 +476,16 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+
+#ifdef YDM_WITH_ROS
+    // Publish TF if tracking is valid (30Hz real-time update)
+    if(mTrackingState == Tracking::OK)
+    {
+        Sophus::SE3f Twc = Tcw.inverse();
+        RosBridge::Instance().PublishPose(Twc, timestamp);
+    }
+#endif
+
     return Tcw;
 }
 
@@ -539,6 +562,15 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+
+#ifdef YDM_WITH_ROS
+    // Publish TF if tracking is valid (30Hz real-time update)
+    if(mTrackingState == Tracking::OK)
+    {
+        Sophus::SE3f Twc = Tcw.inverse();
+        RosBridge::Instance().PublishPose(Twc, timestamp);
+    }
+#endif
 
     return Tcw;
 }

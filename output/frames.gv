@@ -1,0 +1,28 @@
+digraph G {
+"base_link" -> "wheel_left_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 30.199 Hz\nMost recent transform: 4396.250 ( 0.016 sec old)\nBuffer length: 4.934 sec\n"];
+"base_footprint" -> "base_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"base_link" -> "wheel_right_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 30.199 Hz\nMost recent transform: 4396.250 ( 0.016 sec old)\nBuffer length: 4.934 sec\n"];
+"odom" -> "base_footprint"[label="Broadcaster: /gazebo\nAverage rate: 30.204 Hz\nMost recent transform: 4396.249 ( 0.017 sec old)\nBuffer length: 4.900 sec\n"];
+"base_link" -> "caster_back_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"base_link" -> "imu_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_color_optical_frame" -> "realsense_color_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_color_frame" -> "rgbd_camera_color_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_depth_optical_frame" -> "realsense_depth_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_depth_frame" -> "rgbd_camera_depth_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_infra1_optical_frame" -> "realsense_ir1_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_infra1_frame" -> "rgbd_camera_infra1_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_infra2_optical_frame" -> "realsense_ir2_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_infra2_frame" -> "rgbd_camera_infra2_optical_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_link" -> "rgbd_camera_color_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_bottom_screw_frame" -> "rgbd_camera_link"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_link" -> "rgbd_camera_depth_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_link" -> "rgbd_camera_infra1_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"rgbd_camera_link" -> "rgbd_camera_infra2_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"base_link" -> "rgbd_camera_bottom_screw_frame"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"base_link" -> "base_scan"[label="Broadcaster: /robot_state_publisher\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 4396.266 sec old)\nBuffer length: 0.000 sec\n"];
+"map" -> "odom"[label="Broadcaster: /map_odom_tf_bridge\nAverage rate: 30.204 Hz\nMost recent transform: 4396.286 ( -0.020 sec old)\nBuffer length: 4.900 sec\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 4396.266"[ shape=plaintext ] ;
+ }->"map";
+}

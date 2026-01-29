@@ -96,7 +96,7 @@ namespace ORB_SLAM3
         return (static_cast<int>(frame_id) % stride == 0);
     }
 
-    Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL))
+    Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL)), mnLastPcdRebuildMapChange(-1)
     {
         // Load camera parameters from settings file
         if (settings)
@@ -1959,6 +1959,11 @@ namespace ORB_SLAM3
             mCurrInstanceClassIds = mpDetector->mvInstanceClassIds;
             mCurrInstanceScores = mpDetector->mvInstanceScores;
 
+            // Attach semantic instance data to current frame (for point cloud mapping)
+            mCurrentFrame.mInstanceIdMask = mCurrInstanceIdMask.empty() ? cv::Mat() : mCurrInstanceIdMask.clone();
+            mCurrentFrame.mvInstanceClassIds = mCurrInstanceClassIds;
+            mCurrentFrame.mvInstanceScores = mCurrInstanceScores;
+
             // Update async cache (semantic)
             mDynProbCache.UpdateSemantic(mCurrentFrame.mnId,
                                          mCurrInstanceIdMask,
@@ -2418,6 +2423,25 @@ namespace ORB_SLAM3
         {
             pCurrentMap->SetLastMapChange(nCurMapChangeIndex);
             mbMapUpdated = true;
+        }
+
+        if (mbMapUpdated && mpPointCloudMapping && (mSensor == System::RGBD || mSensor == System::IMU_RGBD))
+        {
+            const bool rebuild_on_update = (std::getenv("YDM_PCD_REBUILD_ON_MAP_UPDATE") && std::string(std::getenv("YDM_PCD_REBUILD_ON_MAP_UPDATE")) == "1");
+            if (rebuild_on_update && mnLastPcdRebuildMapChange != nCurMapChangeIndex)
+            {
+                int rebuild_stride = 5;
+                if (const char* env = std::getenv("YDM_PCD_REBUILD_STRIDE"))
+                {
+                    try { rebuild_stride = std::max(1, std::stoi(std::string(env))); } catch (...) { rebuild_stride = 5; }
+                }
+
+                if (rebuild_stride <= 1 || (nCurMapChangeIndex % rebuild_stride) == 0)
+                {
+                    mnLastPcdRebuildMapChange = nCurMapChangeIndex;
+                    mpPointCloudMapping->updatecloud(*pCurrentMap);
+                }
+            }
         }
 
         if (mState == NOT_INITIALIZED)
@@ -3583,10 +3607,13 @@ namespace ORB_SLAM3
         {
             const bool ydm_debug_sched = (std::getenv("YDM_DEBUG_SCHED") && std::string(std::getenv("YDM_DEBUG_SCHED")) == "1");
             const long unsigned int t_id = mCurrentFrame.mnId;
+            const bool force_prev_flow = (std::getenv("YDM_FLOW_FORCE_PREV") && std::string(std::getenv("YDM_FLOW_FORCE_PREV")) == "1");
 
             int residual_stride = YdmObsStride();
             const int warmup = YdmObsWarmupFrames();
             if (warmup > 0 && t_id < static_cast<long unsigned int>(warmup))
+                residual_stride = 1;
+            if (force_prev_flow)
                 residual_stride = 1;
 
             int max_reuse = std::max(0, residual_stride - 1);
@@ -3595,10 +3622,12 @@ namespace ORB_SLAM3
                 try { max_reuse = std::stoi(std::string(env)); } catch (...) { max_reuse = std::max(0, residual_stride - 1); }
                 if (max_reuse < 0) max_reuse = 0;
             }
+            if (force_prev_flow)
+                max_reuse = 0;
 
-            const bool enable_reuse = (std::getenv("YDM_RESIDUAL_REUSE") == nullptr ||
+            const bool enable_reuse = (!force_prev_flow) && (std::getenv("YDM_RESIDUAL_REUSE") == nullptr ||
                                        std::string(std::getenv("YDM_RESIDUAL_REUSE")) != "0");
-            const bool enable_warp_reuse = (std::getenv("YDM_RESIDUAL_WARP_REUSE") &&
+            const bool enable_warp_reuse = (!force_prev_flow) && (std::getenv("YDM_RESIDUAL_WARP_REUSE") &&
                                             std::string(std::getenv("YDM_RESIDUAL_WARP_REUSE")) == "1");
 
             const int cache_age = (mResidualCache.valid && t_id >= mResidualCache.frame_id)
@@ -3655,7 +3684,7 @@ namespace ORB_SLAM3
                 
                 ResidualFrameState prev_state;
                 bool has_prev = false;
-                if (t_id >= static_cast<long unsigned int>(residual_stride))
+                if (!force_prev_flow && t_id >= static_cast<long unsigned int>(residual_stride))
                 {
                     const long unsigned int prefer_prev = t_id - static_cast<long unsigned int>(residual_stride);
                     if (find_state(prefer_prev, prev_state))
@@ -5535,7 +5564,7 @@ void Tracking::VerifyAndPruneFeatures() {
             kOverlapRatioTh = 0.10f;
     }
     const float kDepthMin = 0.1f;
-    const float kDepthMax = 15.0f;
+    const float kDepthMax = 5.0f;  // Match camera max range
     // Gradient gating to suppress low-texture (white wall) pollution
     int grad_th = 10;
     if (const char* env = std::getenv("YDM_VERIFY_GRAD_TH"))

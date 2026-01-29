@@ -1,0 +1,9 @@
+<library path="lib/libydm_theta_star_planner">
+  <class name="ydm_exploration_planner/YdmThetaStarPlanner"
+         type="ydm_exploration_planner::YdmThetaStarPlanner"
+         base_class_type="nav_core::BaseGlobalPlanner">
+    <description>
+      Theta* global planner using YDM inflated costmap with unknown constraints and dynamic weak penalty.
+    </description>
+  </class>
+</library>

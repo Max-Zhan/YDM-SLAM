@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(chmod:*)",
+      "Bash(rosrun tf view_frames:*)",
+      "Bash(rosrun tf tf_echo:*)",
+      "Bash(rostopic list:*)",
+      "Bash(rosnode info:*)",
+      "Bash(./quick_diagnose.sh:*)",
+      "Bash(rosparam get:*)",
+      "Bash(timeout 3 rostopic hz:*)",
+      "Bash(rostopic info:*)",
+      "Bash(rostopic echo:*)"
+    ]
+  }
+}

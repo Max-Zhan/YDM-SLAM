@@ -9,7 +9,7 @@ obstacle_layer:
   
   # ✅ 静态点云：用于标记障碍物和清除
   ydm_static:
-    sensor_frame: camera  # 必须与YDM_ROS_CAMERA_FRAME一致
+    sensor_frame: ydm_camera  # 必须与YDM_ROS_CAMERA_FRAME一致（Gazebo建议用ydm_camera避免TF冲突）
     data_type: PointCloud2
     topic: /ydm/static_cloud_cam
     marking: true         # ✅ 标记为障碍物
@@ -22,7 +22,7 @@ obstacle_layer:
   
   # ✅ 动态点云：只用于清除，不标记为障碍物
   ydm_dynamic:
-    sensor_frame: camera
+    sensor_frame: ydm_camera
     data_type: PointCloud2
     topic: /ydm/dynamic_cloud_cam
     marking: false        # ❌ 不标记为障碍物（避免将人识别为永久障碍）
@@ -35,7 +35,7 @@ obstacle_layer:
   
   # ✅ 自由空间：强制清除深度前端
   ydm_free:
-    sensor_frame: camera
+    sensor_frame: ydm_camera
     data_type: PointCloud2
     topic: /ydm/free_space_cloud_cam
     marking: false        # ❌ 不标记

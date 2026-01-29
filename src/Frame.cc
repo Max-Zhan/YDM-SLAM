@@ -97,6 +97,10 @@ Frame::Frame(const Frame &frame)
     mDynTauDrop = frame.mDynTauDrop;
     mDynProbMap = frame.mDynProbMap.clone();
 
+    mInstanceIdMask = frame.mInstanceIdMask.empty() ? cv::Mat() : frame.mInstanceIdMask.clone();
+    mvInstanceClassIds = frame.mvInstanceClassIds;
+    mvInstanceScores = frame.mvInstanceScores;
+
 #ifdef REGISTER_TIMES
     mTimeStereoMatch = frame.mTimeStereoMatch;
     mTimeORB_Ext = frame.mTimeORB_Ext;

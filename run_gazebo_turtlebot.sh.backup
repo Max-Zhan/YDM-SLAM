@@ -1,0 +1,454 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+ROS_SETUP="/opt/ros/${ROS_DISTRO:-noetic}/setup.bash"
+
+if [[ ! -f "$ROS_SETUP" ]]; then
+  echo "ROS setup not found at $ROS_SETUP" >&2
+  exit 1
+fi
+
+source "$ROS_SETUP"
+
+cleanup() {
+    if [[ -n "${TELEOP_PID:-}" ]]; then
+        kill "$TELEOP_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${SLAM_PID:-}" ]]; then
+        kill "$SLAM_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+# 如果有catkin workspace，也source它
+if [[ -f "$SCRIPT_DIR/ros_ws/devel/setup.bash" ]]; then
+  source "$SCRIPT_DIR/ros_ws/devel/setup.bash"
+fi
+
+# ========================================
+# 配置参数
+# ========================================
+VOCAB_PATH="${VOCAB_PATH:-$SCRIPT_DIR/Vocabulary/ORBvoc.txt}"
+SETTINGS_PATH="${SETTINGS_PATH:-$SCRIPT_DIR/Examples/RGB-D/RealSense_D435i.yaml}"
+
+# Gazebo TurtleBot RGB-D 相机话题
+# ⚠️ 重要：确认这些话题与你的 Gazebo 世界文件中的 RealSense 插件配置匹配
+RGB_TOPIC="${RGB_TOPIC:-/realsense_gazebo_plugin/camera/color/image_raw}"
+DEPTH_TOPIC="${DEPTH_TOPIC:-/realsense_gazebo_plugin/camera/depth/image_raw}"
+QUEUE_SIZE="${QUEUE_SIZE:-10}"
+
+# ========================================
+# YDM-SLAM 动态概率配置
+# ========================================
+export YDM_YOLO_MODEL_PATH="$SCRIPT_DIR/models/yolo11s-seg.onnx"
+export YDM_FORCE_YOLO_ONLY_FRAMES=0
+
+# 低频观测（统一步长）
+export YDM_OBS_STRIDE=5
+export YDM_OBS_WARMUP_FRAMES=30
+export YDM_VERIFY_DEBUG_ONLY=0
+
+# YOLO 阈值
+export YDM_YOLO_CONF_TH=0.5
+export YDM_YOLO_NMS_TH=0.45
+export YDM_YOLO_MASK_TH=0.5
+
+# FlowNet 配置
+export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
+export YDM_FLOW_NET_KIND=FASTFLOWNET
+
+# ROS 实时发布
+export YDM_ROS=1
+export YDM_PCD_DUMP_DYNAMIC=0
+export YDM_PCD_GLOBAL=${YDM_PCD_GLOBAL:-1}
+export YDM_PCD_REBUILD_ON_MAP_UPDATE=1
+export YDM_PCD_REBUILD_STRIDE=${YDM_PCD_REBUILD_STRIDE:-1}
+export YDM_PCD_REBUILD_ON_KF=${YDM_PCD_REBUILD_ON_KF:-0}
+export YDM_PCD_REBUILD_KF_STRIDE=${YDM_PCD_REBUILD_KF_STRIDE:-0}
+export YDM_ROS_MAP_RATE_HZ=${YDM_ROS_MAP_RATE_HZ:-10}
+
+# 深度范围过滤 (匹配相机规格: 0.1m - 5.0m)
+export YDM_PCD_MIN_DEPTH=${YDM_PCD_MIN_DEPTH:-0.05}
+export YDM_PCD_MAX_DEPTH=${YDM_PCD_MAX_DEPTH:-4.8}
+export YDM_FREE_CLOUD_RANGE=4.8
+
+# TF/Pose Keepalive 配置：当机器人静止时持续发布 TF 和 pose
+export YDM_ROS_TF_RATE_HZ=${YDM_ROS_TF_RATE_HZ:-10}  # 10Hz 发布频率
+
+# Gazebo/URDF 已经发布了相机的 TF（base_link -> realsense_*_optical_frame）。
+# 为了让 TF 树保持单父节点，YDM-SLAM 不再发布 TF，仅发布 /ydm/camera_pose；
+# map->odom 由 ROS 侧桥接节点根据 /ydm/camera_pose + (odom->camera) 计算得到。
+export YDM_ROS_PUBLISH_TF=${YDM_ROS_PUBLISH_TF:-0}
+export YDM_ROS_CAMERA_FRAME=${YDM_ROS_CAMERA_FRAME:-rgbd_camera_color_optical_frame}
+
+# 动态概率可视化
+export YDM_DRAW_DYNPROB=${YDM_DRAW_DYNPROB:-1}
+export YDM_DYN_CULL_MODE=${YDM_DYN_CULL_MODE:-soft}
+export YDM_DYNPROB_TAU_DROP=0.55
+
+# 动态概率日志
+export YDM_DYNPROB_LOG=${YDM_DYNPROB_LOG:-0}
+export YDM_DYNPROB_MASK_STATS=${YDM_DYNPROB_MASK_STATS:-1}
+export YDM_DYNPROB_LOG_PATH=${YDM_DYNPROB_LOG_PATH:-/tmp/ydm_dynprob.log}
+
+# ROS 坐标系转换模式
+export YDM_ROS_TRANSFORM_MODE=${YDM_ROS_TRANSFORM_MODE:-CAMERA_OPTICAL}
+
+# 调试可视化
+export YDM_VIEW_DEBUG=0
+export YDM_VIEW_DEBUG_EVERY=1
+export YDM_VIEW_RESIDUAL_MAX=50
+export YDM_VIEW_FLOW_MAX=15
+
+# 残差计算参数
+export YDM_RESIDUAL_ITERATIONS=5
+
+# 残差调度与复用
+export YDM_RESIDUAL_REUSE=1
+export YDM_RESIDUAL_WARP_REUSE=1
+export YDM_RESIDUAL_MAX_REUSE=1
+export YDM_VERIFY_USE_REUSED_MOTION=1
+export YDM_DEBUG_SCHED=1
+
+# 抑制裂纹/闪烁
+export YDM_DEPTH_EDGE_TH=0.15
+export YDM_VALID_ERODE=2
+export YDM_BG_GRAD_TH=10
+
+# 动态物体检测参数
+export YDM_OVERLAP_DYNAMIC_TH=0.2
+export YDM_REFINE_DILATE=7
+
+# 调试输出
+export YDM_DEBUG_DYNAMIC=0
+export YDM_VERBOSE=0
+export YDM_REF_DEBUG=1
+
+# 背景迭代剥离
+export YDM_BG_PEEL=1
+export YDM_BG_PEEL_ITERS=5
+export YDM_BG_PEEL_STRIDE=4
+export YDM_BG_PEEL_SIGMA_SCALE=6
+export YDM_BG_PEEL_MIN_PX=3.0
+export YDM_BG_PEEL_HUBER_DELTA=5.0
+export YDM_BG_PEEL_MIN_INLIER_RATIO=0.3
+
+# 光流时间平滑
+export YDM_FLOW_SMOOTH=1
+
+# 时序稳定
+export YDM_REF_TEMPORAL=1
+export YDM_REF_ALPHA_ON=0.40
+export YDM_REF_ALPHA_OFF=0.08
+export YDM_REF_P_ON=0.60
+export YDM_REF_P_OFF=0.40
+export YDM_REF_TTL=2
+export YDM_REF_VOTE3=1
+
+# Flow consistency
+export YDM_FLOW_CONSISTENCY=0
+export YDM_FLOW_CONSISTENCY_MODE=KEEP
+export YDM_FLOW_CONSISTENCY_TH=3.0
+
+# 性能计时系统
+export YDM_PERF_TIMING=${YDM_PERF_TIMING:-1}
+export YDM_PERF_TIMING_WINDOW=${YDM_PERF_TIMING_WINDOW:-10}
+
+# FlowNet异步执行
+export YDM_FLOWNET_ASYNC=${YDM_FLOWNET_ASYNC:-1}
+export YDM_FLOW_FORCE_PREV=${YDM_FLOW_FORCE_PREV:-1}
+export YDM_RESIDUAL_REUSE=${YDM_RESIDUAL_REUSE:-0}
+export YDM_RESIDUAL_WARP_REUSE=${YDM_RESIDUAL_WARP_REUSE:-0}
+
+# 禁用旧的pipeline profiling
+export YDM_PIPELINE_PROFILE=${YDM_PIPELINE_PROFILE:-0}
+export YDM_PIPELINE_PROFILE_EVERY=30
+
+echo ""
+echo "========================================="
+echo "YDM-SLAM Gazebo TurtleBot Configuration"
+echo "========================================="
+echo "RGB Topic:   $RGB_TOPIC"
+echo "Depth Topic: $DEPTH_TOPIC"
+echo "ROS Publishing: $YDM_ROS"
+echo "Transform Mode: $YDM_ROS_TRANSFORM_MODE"
+echo "BG Peeling: $YDM_BG_PEEL (iterations=$YDM_BG_PEEL_ITERS)"
+echo "Temporal Smooth: $YDM_REF_TEMPORAL"
+echo "Performance Timing: $YDM_PERF_TIMING (window=$YDM_PERF_TIMING_WINDOW)"
+echo "FlowNet Async: $YDM_FLOWNET_ASYNC"
+echo "========================================="
+echo ""
+
+# 检查Gazebo是否在运行
+if ! rostopic list 2>/dev/null | grep -q "$RGB_TOPIC"; then
+    echo "⚠️  警告: 未检测到 $RGB_TOPIC 话题"
+    echo "请确认Gazebo和TurtleBot已启动"
+    echo ""
+fi
+
+# 启动选项
+ENABLE_OCTOMAP="${ENABLE_OCTOMAP:-1}"
+ENABLE_KEYBOARD="${ENABLE_KEYBOARD:-1}"
+FRAME_ID="${FRAME_ID:-map}"
+ODOM_FRAME="${ODOM_FRAME:-odom}"
+USE_YDM_INFLATED="${USE_YDM_INFLATED:-1}"  # 1=使用YDM costmap (推荐)
+USE_TEB="${USE_TEB:-1}"
+USE_YDM_GLOBAL_PLANNER="${USE_YDM_GLOBAL_PLANNER:-1}"
+EXPLORER_PLANNER_TYPE="${EXPLORER_PLANNER_TYPE:-thetastar}"
+USE_MOVE_BASE_FLEX="${USE_MOVE_BASE_FLEX:-1}"  # 默认使用 move_base_flex
+
+# 机器人碰撞半径（影响障碍物膨胀）
+ROBOT_RADIUS="${ROBOT_RADIUS:-0.40}"
+
+# 将 1/0 转换为 roslaunch 需要的 true/false
+_bool() { [ "$1" = "1" ] && echo "true" || echo "false"; }
+USE_YDM_INFLATED_BOOL=$(_bool "$USE_YDM_INFLATED")
+USE_TEB_BOOL=$(_bool "$USE_TEB")
+USE_YDM_GLOBAL_PLANNER_BOOL=$(_bool "$USE_YDM_GLOBAL_PLANNER")
+USE_MOVE_BASE_FLEX_BOOL=$(_bool "$USE_MOVE_BASE_FLEX")
+
+# ========================================
+# ThetaStar 规划器参数 (统一配置)
+# ========================================
+# 未知空间约束 (探索任务需要宽松设置)
+THETASTAR_UNKNOWN_RATIO_MAX="${THETASTAR_UNKNOWN_RATIO_MAX:-0.80}"    # 路径中最大未知比例
+THETASTAR_MAX_UNK_RUN="${THETASTAR_MAX_UNK_RUN:-5.0}"                 # 连续未知区域最大长度(m)
+THETASTAR_UNKNOWN_TOTAL_MAX="${THETASTAR_UNKNOWN_TOTAL_MAX:-20.0}"   # 路径总未知长度最大(m), 0=不限制
+
+# 代价阈值
+THETASTAR_FREE_TH="${THETASTAR_FREE_TH:-40}"                         # 自由空间阈值
+THETASTAR_LETHAL_TH="${THETASTAR_LETHAL_TH:-50}"                     # 致命障碍物阈值 (指数衰减后应降低)
+
+# 动态惩罚
+THETASTAR_LAMBDA_DYN="${THETASTAR_LAMBDA_DYN:-20.0}"                 # 动态惩罚系数 (降低以避免过度规避)
+
+echo "启动配置:"
+echo "  [1] ORB-SLAM3 with YDM"
+echo "  [2] OctoMap Server: $([ "$ENABLE_OCTOMAP" = "1" ] && echo "✅ 启用" || echo "❌ 禁用")"
+echo "  [3] Keyboard Teleop: $([ "$ENABLE_KEYBOARD" = "1" ] && echo "✅ 启用" || echo "❌ 禁用")"
+echo "  [4] Navigation: $([ "$USE_MOVE_BASE_FLEX" = "1" ] && echo "✅ move_base_flex" || echo "✅ move_base")"
+echo ""
+echo "提示: 设置环境变量可以控制启动项:"
+echo "  ENABLE_OCTOMAP=0 ./run_gazebo_turtlebot.sh  # 禁用OctoMap"
+echo "  ENABLE_KEYBOARD=0 ./run_gazebo_turtlebot.sh # 禁用键盘控制"
+echo "  FRAME_ID=odom ./run_gazebo_turtlebot.sh    # 无map时用odom作为全局坐标系"
+echo "  ODOM_FRAME=odom ./run_gazebo_turtlebot.sh  # 指定里程计坐标系"
+echo "  USE_YDM_GLOBAL_PLANNER=0 ./run_gazebo_turtlebot.sh # 使用Navfn全局规划器"
+echo "  USE_YDM_INFLATED=1 USE_TEB=1 ./run_gazebo_turtlebot.sh # 使用YDM膨胀图 + TEB"
+echo "  EXPLORER_PLANNER_TYPE=move_base ./run_gazebo_turtlebot.sh # 前沿目标交给move_base规划"
+echo "  USE_MOVE_BASE_FLEX=0 ./run_gazebo_turtlebot.sh # 使用传统 move_base"
+echo ""
+
+# ========================================
+# 启动各个节点
+# ========================================
+
+# # 1. 后台启动 Keyboard Teleop（如果启用）
+# if [ "$ENABLE_KEYBOARD" = "1" ]; then
+#     echo "启动键盘控制节点 (使用 i/j/k/l/u/o/m/,/. 控制)..."
+#     # 在新终端中启动键盘控制
+#     if command -v gnome-terminal &> /dev/null; then
+#         gnome-terminal -- bash -c "source $ROS_SETUP; rosrun turtlebot3_teleop turtlebot3_teleop_key || rosrun teleop_twist_keyboard teleop_twist_keyboard.py" &
+#     elif command -v xterm &> /dev/null; then
+#         xterm -e "bash -c 'source $ROS_SETUP; rosrun turtlebot3_teleop turtlebot3_teleop_key || rosrun teleop_twist_keyboard teleop_twist_keyboard.py'" &
+#     else
+#         echo "⚠️  未找到 gnome-terminal 或 xterm，跳过键盘控制"
+#         echo "   可手动运行: rosrun turtlebot3_teleop turtlebot3_teleop_key"
+#     fi
+#     TELEOP_PID=$!
+#     sleep 1
+# else
+#     TELEOP_PID=""
+# fi
+
+# 2. 后台启动 ORB-SLAM3
+echo "启动 YDM-SLAM (后台运行)..."
+$SCRIPT_DIR/Examples/ROS/rgbd_ros "$VOCAB_PATH" "$SETTINGS_PATH" \
+  _rgb_topic:="$RGB_TOPIC" \
+  _depth_topic:="$DEPTH_TOPIC" \
+  _queue_size:="$QUEUE_SIZE" &
+
+SLAM_PID=$!
+echo "✅ YDM-SLAM 已启动 (PID: $SLAM_PID)"
+
+# 等待SLAM初始化并发布话题
+echo "等待 YDM-SLAM 初始化..."
+sleep 1
+
+# 检查SLAM进程是否还在运行
+if ! kill -0 $SLAM_PID 2>/dev/null; then
+    echo "❌ YDM-SLAM 启动失败，请检查错误信息"
+    exit 1
+fi
+
+echo "✅ YDM-SLAM 进程运行正常"
+sleep 1
+
+# 等待 YDM-SLAM 开始发布 TF 和话题
+echo "等待 YDM-SLAM 发布 TF 和点云话题..."
+MAX_WAIT=4
+WAITED=0
+while [ $WAITED -lt $MAX_WAIT ]; do
+    # 检查是否有 TF 发布
+    if timeout 1 rostopic echo -n 1 /tf &>/dev/null; then
+        echo "  ✅ TF 发布检测到"
+        # 进一步检查关键话题：camera_pose + 点云（用于 map->odom bridge 以及 costmap）
+        if timeout 1 rostopic echo -n 1 /ydm/camera_pose &>/dev/null; then
+            echo "  ✅ camera_pose 话题发布检测到"
+            if timeout 1 rostopic echo -n 1 /ydm/static_cloud_cam &>/dev/null; then
+                echo "  ✅ 点云话题发布检测到"
+                echo "✅ YDM-SLAM 已开始发布数据"
+                break
+            fi
+        fi
+    fi
+    echo "  等待中... ($WAITED/$MAX_WAIT 秒)"
+    sleep 1
+    WAITED=$((WAITED + 1))
+done
+
+if [ $WAITED -ge $MAX_WAIT ]; then
+    echo "⚠️  警告: YDM-SLAM 初始化超时"
+    echo "   TF 可能还没有发布，move_base 可能会报错"
+    echo "   建议: 在 Gazebo 中移动机器人以触发 SLAM 初始化"
+    sleep 2
+else
+    echo "继续启动导航系统..."
+    sleep 1
+fi
+
+# 额外检查相机pose话题
+echo "检查相机pose话题..."
+if timeout 2 rostopic echo -n 1 /ydm/camera_pose &>/dev/null; then
+    echo "  ✅ camera_pose 话题正常"
+else
+    echo "  ⚠️ camera_pose 话题未发布，需要机器人移动来初始化SLAM"
+fi
+sleep 1
+
+# 3. 启动 ROS 可视化栈 (OctoMap + move_base + RViz)
+if [ "$ENABLE_OCTOMAP" = "1" ]; then
+    echo ""
+    echo "========================================="
+    echo "启动 ROS 可视化栈:"
+    echo "  • OctoMap Server"
+    echo "  • move_base (导航)"
+    echo "  • RViz (可视化)"
+    echo "========================================="
+    echo ""
+    
+    # 检查是否有编译好的catkin workspace
+    CATKIN_SETUP="$SCRIPT_DIR/ros_ws/devel/setup.bash"
+    if [[ -f "$CATKIN_SETUP" ]]; then
+        source "$CATKIN_SETUP"
+        
+        # 使用完整的 ydm_all_in_one.launch
+        if rospack find ydm_octomap_bridge &>/dev/null; then
+            if [ "$USE_MOVE_BASE_FLEX" = "1" ]; then
+                echo "使用 ydm_all_in_one.launch (OctoMap + move_base_flex + RViz)..."
+            else
+                echo "使用 ydm_all_in_one.launch (OctoMap + move_base + RViz)..."
+            fi
+            echo "配置参数:"
+            echo "  全局坐标系: ${FRAME_ID}"
+            echo "  里程计坐标系: ${ODOM_FRAME}"
+            echo "  相机坐标系: ${YDM_ROS_CAMERA_FRAME}"
+            echo "  使用YDM膨胀图: ${USE_YDM_INFLATED}"
+            echo "  使用TEB规划器: ${USE_TEB}"
+            echo "  使用YDM Theta*规划器: ${USE_YDM_GLOBAL_PLANNER}"
+            echo "  前沿探索规划器: ${EXPLORER_PLANNER_TYPE}"
+            echo "  使用move_base_flex: ${USE_MOVE_BASE_FLEX}"
+            sleep 2
+
+            # 先做预热旋转，让 SLAM 建立初始地图
+            echo ""
+            echo "========================================="
+            echo "🔄 开始 360 度旋转预热 (Warm-up)"
+            echo "========================================="
+            echo "等待 5 秒让系统稳定..."
+            sleep 5
+
+            # 0.4 rad/s * 16s = 6.4 rad ~= 366 degree
+            rostopic pub -1 /cmd_vel geometry_msgs/Twist "linear:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+angular:
+  x: 0.0
+  y: 0.0
+  z: 0.2"
+
+            echo "正在旋转..."
+            sleep 20
+
+            # Stop
+            rostopic pub -1 /cmd_vel geometry_msgs/Twist "linear:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+angular:
+  x: 0.0
+  y: 0.0
+  z: 0.0"
+            echo "✅ 预热完成"
+            sleep 2
+
+            echo ""
+            echo "========================================="
+            echo "🚀 启动完整导航栈 (OctoMap + move_base + RViz + 探索)"
+            echo "========================================="
+
+            roslaunch ydm_octomap_bridge ydm_all_in_one.launch \
+                            frame_id:="${FRAME_ID}" \
+                            odom_frame:="${ODOM_FRAME}" \
+                            robot_base_frame:=base_footprint \
+                            camera_frame:="${YDM_ROS_CAMERA_FRAME}" \
+                            use_ydm_inflated:="${USE_YDM_INFLATED_BOOL}" \
+                            robot_radius:="${ROBOT_RADIUS}" \
+                            use_teb:="${USE_TEB_BOOL}" \
+                            use_ydm_global_planner:="${USE_YDM_GLOBAL_PLANNER_BOOL}" \
+                            explorer_planner_type:="${EXPLORER_PLANNER_TYPE}" \
+                            enable_frontier_explorer:="true" \
+                            use_move_base_flex:="${USE_MOVE_BASE_FLEX_BOOL}" \
+                            thetastar_unknown_ratio_max:="${THETASTAR_UNKNOWN_RATIO_MAX}" \
+                            thetastar_max_unk_run:="${THETASTAR_MAX_UNK_RUN}" \
+                            thetastar_unknown_total_max:="${THETASTAR_UNKNOWN_TOTAL_MAX}" \
+                            thetastar_free_th:="${THETASTAR_FREE_TH}" \
+                            thetastar_lethal_th:="${THETASTAR_LETHAL_TH}" \
+                            thetastar_lambda_dyn:="${THETASTAR_LAMBDA_DYN}"
+        else
+            echo "⚠️  未找到 ydm_octomap_bridge，使用简化版..."
+            if [[ -f "$SCRIPT_DIR/ros_ws/octomap_server.launch" ]]; then
+                echo "启动 octomap_server.launch..."
+                sleep 1
+                roslaunch "$SCRIPT_DIR/ros_ws/octomap_server.launch" &
+                sleep 3
+                echo "启动 RViz..."
+                rosrun rviz rviz &
+                sleep 2
+                wait
+            fi
+        fi
+    else
+        echo "⚠️  Catkin workspace 未编译，使用简化版..."
+        echo "   提示: 运行 'cd ros_ws && catkin_make' 以获得完整功能"
+        sleep 1
+        
+        if [[ -f "$SCRIPT_DIR/ros_ws/octomap_server.launch" ]]; then
+            echo "启动简化版 octomap_server..."
+            roslaunch "$SCRIPT_DIR/ros_ws/octomap_server.launch" &
+            sleep 3
+            echo "启动 RViz..."
+            rosrun rviz rviz &
+            sleep 2
+            wait
+        fi
+    fi
+else
+    echo "OctoMap 已禁用，YDM-SLAM 正在运行..."
+    echo "按 Ctrl+C 停止"
+    wait $SLAM_PID
+fi

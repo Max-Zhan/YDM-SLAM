@@ -51,6 +51,33 @@ rosrun rviz rviz
 
 ---
 
+## 🎨 语义点云 & 语义 OctoMap（ColorOcTree）
+
+新增话题：`/ydm/static_semantic_cloud_cam`（仅静态 + 高置信语义点）
+
+### 启动语义 OctoMap
+
+```bash
+# Terminal 2
+source /opt/ros/noetic/setup.bash
+roslaunch ros_ws/semantic_octomap_server.launch
+```
+
+### RViz 显示
+
+- **PointCloud2** → `/ydm/static_semantic_cloud_cam`（Color: RGB/RGBA）
+- **MarkerArray** → `/ydm/semantic_octomap_occupied`
+- **Map** → `/ydm/semantic_projected_map`
+
+### 语义阈值参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `YDM_SEM_CONF_TH` | 0.5 | 语义置信度阈值 | 
+| `YDM_SEM_W_STATIC_MIN` | 0.5 | 静态权重下限（$w_{static}$） |
+
+---
+
 ## 🎯 核心思想
 
 ### 动态概率编码

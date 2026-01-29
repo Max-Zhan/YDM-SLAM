@@ -31,7 +31,7 @@ Visualization Manager:
     - Class: rviz/PointCloud2
       Enabled: true
       Name: YDM Static Cloud
-      Topic: /ydm/static_cloud_cam
+      Topic: /ydm/static_cloud_map
       Queue Size: 1
       Style: Points
       Size (Pixels): 2
@@ -50,6 +50,13 @@ Visualization Manager:
       Color Transformer: RGB8
       Use Fixed Frame: true
 
+    - Class: rviz/Image
+      Enabled: true
+      Name: Camera RGB
+      Image Topic: /realsense_gazebo_plugin/camera/color/image_raw
+      Transport Hint: raw
+      Queue Size: 2
+
     # 立体体素（octomap_server 默认发布）
     - Class: rviz/MarkerArray
       Enabled: true
@@ -60,29 +67,57 @@ Visualization Manager:
     - Class: rviz/Map
       Enabled: true
       Name: Local Costmap
-      Topic: /move_base/local_costmap/costmap
+      Topic: /move_base_flex/local_costmap/costmap
       Alpha: 0.70
       Color Scheme: costmap
 
     - Class: rviz/Map
       Enabled: true
       Name: Global Costmap
-      Topic: /move_base/global_costmap/costmap
+      Topic: /move_base_flex/global_costmap/costmap
       Alpha: 0.35
+      Color Scheme: costmap
+
+    - Class: rviz/Map
+      Enabled: true
+      Name: YDM Global Costmap
+      Topic: /ydm/global_costmap_inflated
+      Alpha: 0.45
+      Color Scheme: costmap
+
+    - Class: rviz/Map
+      Enabled: true
+      Name: YDM Local Costmap
+      Topic: /ydm/local_costmap_inflated
+      Alpha: 0.65
       Color Scheme: costmap
 
     - Class: rviz/Path
       Enabled: true
       Name: Global Plan
-      Topic: /move_base/NavfnROS/plan
+      Topic: /move_base_flex/get_path/result/path
       Color: 0; 255; 0
       Line Style: Lines
       Line Width: 0.03
 
     - Class: rviz/Path
       Enabled: true
+      Name: YDM Global Plan
+      Topic: /ydm/global_plan
+      Color: 0; 255; 0
+      Line Style: Lines
+      Line Width: 0.03
+
+    - Class: rviz/MarkerArray
+      Enabled: true
+      Name: Frontier Points
+      Marker Topic: /ydm/frontier_points
+      Queue Size: 1
+
+    - Class: rviz/Path
+      Enabled: true
       Name: Local Plan
-      Topic: /move_base/TrajectoryPlannerROS/local_plan
+      Topic: /move_base_flex/exe_path/result/path
       Color: 255; 165; 0
       Line Style: Lines
       Line Width: 0.03
@@ -112,7 +147,17 @@ Visualization Manager:
       Pitch: 0.7
       Yaw: 0.8
 Window Geometry:
+  Displays:
+    collapsed: false
   Height: 900
+  Hide Left Dock: false
+  Hide Right Dock: true
+  Selection:
+    collapsed: true
+  Tool Properties:
+    collapsed: true
+  Views:
+    collapsed: true
   Width: 1400
   X: 50
   Y: 50
