@@ -3,6 +3,8 @@
 #include <nav_msgs/OccupancyGrid.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <visualization_msgs/MarkerArray.h>
+#include <std_msgs/Empty.h>
+#include <std_srvs/Empty.h>
 
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
@@ -11,6 +13,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -146,6 +149,7 @@ class DynProbGridMapper {
     ros::NodeHandle pnh("~");
 
     pnh.param<std::string>("static_topic", static_topic_, std::string("/ydm/static_cloud_cam"));
+    pnh.param<std::string>("static_map_topic", static_map_topic_, std::string("/ydm/static_cloud_map"));
     pnh.param<std::string>("dynamic_topic", dynamic_topic_, std::string("/ydm/dynamic_cloud_cam"));
     pnh.param<std::string>("free_topic", free_topic_, std::string("/ydm/free_space_cloud_cam"));
 
@@ -166,6 +170,17 @@ class DynProbGridMapper {
     // Local map behavior for unknown cells: 0 keeps them traversable.
     pnh.param<int>("local_unknown_cost", local_unknown_cost_, 0);
 
+    // Strict time sync + rotation gating to prevent smearing during fast turns
+    pnh.param<bool>("strict_time_sync", strict_time_sync_, true);
+    pnh.param<double>("max_time_skew", max_time_skew_, 0.05);
+    pnh.param<double>("max_yaw_rate", max_yaw_rate_, 0.8);
+
+    // Optional fixed sensor extrinsic rotation correction (RPY in radians)
+    pnh.param<bool>("enable_extrinsic_correction", enable_extrinsic_correction_, false);
+    pnh.param<double>("sensor_rpy_roll", sensor_rpy_roll_, 0.0);
+    pnh.param<double>("sensor_rpy_pitch", sensor_rpy_pitch_, 0.0);
+    pnh.param<double>("sensor_rpy_yaw", sensor_rpy_yaw_, 0.0);
+
     pnh.param<double>("static_w_min", static_w_min_, 0.30);
     pnh.param<double>("p_hit", p_hit_, 0.70);
     pnh.param<double>("p_miss", p_miss_, 0.40);
@@ -175,6 +190,10 @@ class DynProbGridMapper {
     pnh.param<double>("tau_dyn", tau_dyn_s_, 2.0);
     pnh.param<double>("dyn_block_th", dyn_block_th_, 0.65);
     pnh.param<double>("k_dyn_global", k_dyn_global_, 50.0);
+
+    // Static occupancy decay parameters (to handle SLAM drift artifacts)
+    pnh.param<double>("tau_static", tau_static_s_, 10.0);  // Time constant for static decay (seconds)
+    pnh.param<double>("static_decay_rate", static_decay_rate_, 0.3);  // Log-odds decay per tau_static
 
     pnh.param<double>("r_inflation_static", r_inflation_static_, 0.35);
     pnh.param<double>("r_inflation_dyn_extra", r_inflation_dyn_extra_, 0.10);
@@ -190,8 +209,12 @@ class DynProbGridMapper {
     InitGlobalGrid();
 
     sub_static_ = nh.subscribe(static_topic_, 1, &DynProbGridMapper::OnStatic, this);
+    sub_static_map_ = nh.subscribe(static_map_topic_, 1, &DynProbGridMapper::OnStaticMap, this);
     sub_dynamic_ = nh.subscribe(dynamic_topic_, 1, &DynProbGridMapper::OnDynamic, this);
     sub_free_ = nh.subscribe(free_topic_, 1, &DynProbGridMapper::OnFree, this);
+    sub_map_reset_ = nh.subscribe("/ydm/map_reset", 1, &DynProbGridMapper::OnMapReset, this);
+
+    reset_octomap_client_ = nh.serviceClient<std_srvs::Empty>("/octomap_server/reset");
 
     pub_global_cost_ = nh.advertise<nav_msgs::OccupancyGrid>("/ydm/global_costmap", 1, true);
     pub_global_static_ = nh.advertise<nav_msgs::OccupancyGrid>("/ydm/global_static", 1, true);
@@ -231,6 +254,10 @@ class DynProbGridMapper {
     std::lock_guard<std::mutex> lock(mu_);
     last_static_ = msg;
   }
+  void OnStaticMap(const sensor_msgs::PointCloud2ConstPtr& msg) {
+    std::lock_guard<std::mutex> lock(mu_);
+    last_static_map_ = msg;
+  }
   void OnDynamic(const sensor_msgs::PointCloud2ConstPtr& msg) {
     std::lock_guard<std::mutex> lock(mu_);
     last_dynamic_ = msg;
@@ -240,10 +267,28 @@ class DynProbGridMapper {
     last_free_ = msg;
   }
 
+  void OnMapReset(const std_msgs::EmptyConstPtr&) {
+    reset_requested_.store(true);
+    use_static_map_once_.store(true);
+  }
+
   bool LookupTransform(const std::string& target_frame,
                        const std::string& source_frame,
                        const ros::Time& stamp,
                        geometry_msgs::TransformStamped* out) {
+    if (target_frame == source_frame) {
+      out->header.stamp = stamp;
+      out->header.frame_id = target_frame;
+      out->child_frame_id = source_frame;
+      out->transform.translation.x = 0.0;
+      out->transform.translation.y = 0.0;
+      out->transform.translation.z = 0.0;
+      out->transform.rotation.x = 0.0;
+      out->transform.rotation.y = 0.0;
+      out->transform.rotation.z = 0.0;
+      out->transform.rotation.w = 1.0;
+      return true;
+    }
     try {
       *out = tf_buffer_.lookupTransform(target_frame, source_frame, stamp, ros::Duration(0.2));
       return true;
@@ -274,6 +319,38 @@ class DynProbGridMapper {
     const double tau = std::max(1e-3, tau_dyn_s_);
     const float scale = static_cast<float>(std::exp(-dt / tau));
     for (float& v : dyn_risk_) v *= scale;
+  }
+
+  // Apply temporal decay to static occupancy to handle SLAM drift artifacts
+  // Only decay OCCUPIED cells; keep FREE cells stable like a costmap.
+  void ApplyStaticDecay(double dt) {
+    if (dt <= 0.0 || tau_static_s_ <= 0.0) return;
+    const float decay_amount = static_cast<float>(dt / tau_static_s_) * static_decay_rate_;
+    const float l_neutral = 0.0f;  // log-odds of 0.5 probability
+    for (size_t i = 0; i < static_logodds_.size(); ++i) {
+      if (!observed_[i]) continue;
+      float& l = static_logodds_[i];
+      // Decay ONLY occupied cells towards neutral; keep free cells stable.
+      if (l > l_neutral) {
+        l = std::max(l_neutral, l - decay_amount);
+      }
+    }
+  }
+
+  static double NormalizeAngle(double a) {
+    while (a > M_PI) {
+      a -= 2.0 * M_PI;
+    }
+    while (a < -M_PI) {
+      a += 2.0 * M_PI;
+    }
+    return a;
+  }
+
+  static double GetYaw(const geometry_msgs::Quaternion& q) {
+    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    return std::atan2(siny_cosp, cosy_cosp);
   }
 
   void IntegrateStatic(const sensor_msgs::PointCloud2& cloud,
@@ -445,14 +522,29 @@ class DynProbGridMapper {
         int gx = 0, gy = 0;
         if (!WorldToGrid(global_gp_, pt.x(), pt.y(), &gx, &gy)) continue;
 
-        // Clear along ray, including endpoint.
+        // Clear along ray, but STOP if we hit a high-occupancy STATIC obstacle
+        // This prevents "wall penetration" while still allowing dynamic object clearing
         Bresenham(ox, oy, gx, gy, [&](int cx, int cy) -> bool {
           const int idx = Index(global_gp_, cx, cy);
+
+          // Check if this cell is a STATIC obstacle (high occupancy + low dynamic risk)
+          // Only stop ray for static walls, not for moved dynamic objects
+          if (observed_[idx]) {
+            const float p_occ = ProbFromLogOdds(static_logodds_[idx]);
+            const float p_dyn = dyn_risk_[idx];
+
+            // Stop ray if: high occupancy (>0.70) AND low dynamic risk (<0.30)
+            // This means: likely a static wall, not a moved dynamic object
+            if (p_occ > 0.70f && p_dyn < 0.30f) {
+              return false;  // Stop ray - we hit a static wall
+            }
+          }
+
           float& l = static_logodds_[idx];
           l = std::max(l_min, std::min(l_max, l + l_miss));
           dyn_risk_[idx] = 0.0f;
           observed_[idx] = 1u;
-          return true;
+          return true;  // Continue ray
         });
       }
     }
@@ -828,16 +920,85 @@ class DynProbGridMapper {
 
   void OnTimer(const ros::TimerEvent& ev) {
     sensor_msgs::PointCloud2ConstPtr static_msg;
+    sensor_msgs::PointCloud2ConstPtr static_map_msg;
     sensor_msgs::PointCloud2ConstPtr dynamic_msg;
     sensor_msgs::PointCloud2ConstPtr free_msg;
     {
       std::lock_guard<std::mutex> lock(mu_);
       static_msg = last_static_;
+      static_map_msg = last_static_map_;
       dynamic_msg = last_dynamic_;
       free_msg = last_free_;
     }
 
-    if (!static_msg && !dynamic_msg && !free_msg) return;
+    bool did_reset = false;
+    if (reset_requested_.exchange(false)) {
+      ROS_WARN("[dynprob_grid_mapper] Map reset requested, clearing grids.");
+      InitGlobalGrid();
+      last_static_stamp_ = ros::Time(0);
+      last_dynamic_stamp_ = ros::Time(0);
+      last_free_stamp_ = ros::Time(0);
+      did_reset = true;
+    }
+
+    if (did_reset) {
+      std_srvs::Empty srv;
+      if (reset_octomap_client_.exists() || reset_octomap_client_.waitForExistence(ros::Duration(0.1))) {
+        if (!reset_octomap_client_.call(srv)) {
+          ROS_WARN_THROTTLE(2.0, "[dynprob_grid_mapper] Failed to call /octomap_server/reset");
+        }
+      } else {
+        ROS_WARN_THROTTLE(2.0, "[dynprob_grid_mapper] /octomap_server/reset not available");
+      }
+    }
+
+    if (use_static_map_once_.load() && static_map_msg) {
+      static_msg = static_map_msg;
+      dynamic_msg.reset();
+      free_msg.reset();
+      use_static_map_once_.store(false);
+    }
+
+    if (strict_time_sync_) {
+      std::vector<ros::Time> stamps;
+      stamps.reserve(3);
+      auto push_stamp = [&stamps](const sensor_msgs::PointCloud2ConstPtr& msg) {
+        if (!msg) return;
+        if (msg->header.stamp.isZero()) {
+          stamps.clear();
+          stamps.push_back(ros::Time(0));
+          return;
+        }
+        stamps.push_back(msg->header.stamp);
+      };
+      push_stamp(static_msg);
+      push_stamp(dynamic_msg);
+      push_stamp(free_msg);
+
+      if (!stamps.empty() && stamps[0].isZero()) {
+        BuildAndPublishGrids(ros::Time::now());
+        return;
+      }
+      if (stamps.size() > 1) {
+        ros::Time min_t = stamps[0];
+        ros::Time max_t = stamps[0];
+        for (const auto& t : stamps) {
+          if (t < min_t) min_t = t;
+          if (t > max_t) max_t = t;
+        }
+        if ((max_t - min_t).toSec() > max_time_skew_) {
+          BuildAndPublishGrids(ros::Time::now());
+          return;
+        }
+      }
+    }
+
+    if (!static_msg && !dynamic_msg && !free_msg) {
+      if (did_reset) {
+        BuildAndPublishGrids(ros::Time::now());
+      }
+      return;
+    }
 
     // Only integrate when we actually receive a new cloud stamp. Re-integrating
     // the same stale cloud with a newer TF smears obstacles across the map.
@@ -884,8 +1045,19 @@ class DynProbGridMapper {
     consider_stamp(free_msg);
     const ros::Time now = ros::Time::now();
     if (stamp.isZero()) {
+      if (strict_time_sync_) {
+        BuildAndPublishGrids(now);
+        return;
+      }
       stamp = now;
     } else if (stale_stamp_sec_ > 0.0 && (now - stamp).toSec() > stale_stamp_sec_) {
+      if (strict_time_sync_) {
+        ROS_WARN_THROTTLE(2.0,
+                          "[dynprob_grid_mapper] Cloud stamp stale by %.2fs, skipping integration",
+                          (now - stamp).toSec());
+        BuildAndPublishGrids(now);
+        return;
+      }
       ROS_WARN_THROTTLE(2.0,
                         "[dynprob_grid_mapper] Cloud stamp stale by %.2fs, using ros::Time::now() for TF",
                         (now - stamp).toSec());
@@ -895,12 +1067,49 @@ class DynProbGridMapper {
     const double dt = (ev.current_expected - last_update_).toSec();
     last_update_ = ev.current_expected;
     ApplyDynDecay(dt);
+    ApplyStaticDecay(dt);  // Decay static occupancy to handle SLAM drift
 
     const std::string source_frame = (static_msg ? static_msg->header.frame_id
                                                  : (dynamic_msg ? dynamic_msg->header.frame_id : free_msg->header.frame_id));
 
     geometry_msgs::TransformStamped tf_global;
     if (!LookupTransform(global_gp_.frame_id, source_frame, stamp, &tf_global)) return;
+
+    if (enable_extrinsic_correction_) {
+      tf2::Quaternion q_orig;
+      tf2::fromMsg(tf_global.transform.rotation, q_orig);
+      tf2::Quaternion q_corr;
+      q_corr.setRPY(sensor_rpy_roll_, sensor_rpy_pitch_, sensor_rpy_yaw_);
+      tf2::Quaternion q_fixed = q_orig * q_corr;
+      q_fixed.normalize();
+      tf_global.transform.rotation = tf2::toMsg(q_fixed);
+    }
+
+    if (max_yaw_rate_ > 0.0) {
+      geometry_msgs::TransformStamped tf_base_global;
+      if (!LookupTransform(global_gp_.frame_id, base_frame_, stamp, &tf_base_global)) {
+        if (strict_time_sync_) {
+          BuildAndPublishGrids(now);
+          return;
+        }
+        (void)LookupTransform(global_gp_.frame_id, base_frame_, ros::Time(0), &tf_base_global);
+      }
+      const double yaw = GetYaw(tf_base_global.transform.rotation);
+      if (!last_yaw_stamp_.isZero()) {
+        const double dt_yaw = (stamp - last_yaw_stamp_).toSec();
+        if (dt_yaw > 1e-3) {
+          const double yaw_rate = std::abs(NormalizeAngle(yaw - last_yaw_)) / dt_yaw;
+          if (yaw_rate > max_yaw_rate_) {
+            last_yaw_ = yaw;
+            last_yaw_stamp_ = stamp;
+            BuildAndPublishGrids(stamp);
+            return;
+          }
+        }
+      }
+      last_yaw_ = yaw;
+      last_yaw_stamp_ = stamp;
+    }
 
     if (static_msg && static_new) IntegrateStatic(*static_msg, tf_global);
     if (dynamic_msg && dynamic_new) IntegrateDynamic(*dynamic_msg, tf_global);
@@ -946,13 +1155,17 @@ class DynProbGridMapper {
  private:
   std::mutex mu_;
   sensor_msgs::PointCloud2ConstPtr last_static_;
+  sensor_msgs::PointCloud2ConstPtr last_static_map_;
   sensor_msgs::PointCloud2ConstPtr last_dynamic_;
   sensor_msgs::PointCloud2ConstPtr last_free_;
+  std::atomic<bool> reset_requested_{false};
+  std::atomic<bool> use_static_map_once_{false};
   ros::Time last_static_stamp_;
   ros::Time last_dynamic_stamp_;
   ros::Time last_free_stamp_;
 
   std::string static_topic_;
+  std::string static_map_topic_;
   std::string dynamic_topic_;
   std::string free_topic_;
 
@@ -961,6 +1174,8 @@ class DynProbGridMapper {
   std::vector<uint8_t> observed_;
   std::vector<float> dyn_risk_;
   ros::Time last_update_;
+  double last_yaw_ = 0.0;
+  ros::Time last_yaw_stamp_;
 
   std::string local_frame_;
   std::string base_frame_;
@@ -972,6 +1187,13 @@ class DynProbGridMapper {
   double update_rate_hz_ = 5.0;
   double stale_stamp_sec_ = 2.0;
   int local_unknown_cost_ = 0;
+  bool strict_time_sync_ = true;
+  double max_time_skew_ = 0.05;
+  double max_yaw_rate_ = 0.8;
+  bool enable_extrinsic_correction_ = false;
+  double sensor_rpy_roll_ = 0.0;
+  double sensor_rpy_pitch_ = 0.0;
+  double sensor_rpy_yaw_ = 0.0;
   double static_w_min_ = 0.30;
   double p_hit_ = 0.70;
   double p_miss_ = 0.40;
@@ -984,6 +1206,8 @@ class DynProbGridMapper {
   double tau_dyn_s_ = 2.0;
   double dyn_block_th_ = 0.65;
   double k_dyn_global_ = 50.0;
+  double tau_static_s_ = 10.0;      // Static occupancy decay time constant
+  double static_decay_rate_ = 0.3;  // Log-odds decay rate per tau_static
   double r_inflation_static_ = 0.35;
   double r_inflation_dyn_extra_ = 0.10;
   int inflation_cost_lethal_ = 100;
@@ -993,8 +1217,11 @@ class DynProbGridMapper {
   tf2_ros::TransformListener tf_listener_;
 
   ros::Subscriber sub_static_;
+  ros::Subscriber sub_static_map_;
   ros::Subscriber sub_dynamic_;
   ros::Subscriber sub_free_;
+  ros::Subscriber sub_map_reset_;
+  ros::ServiceClient reset_octomap_client_;
 
   ros::Publisher pub_global_cost_;
   ros::Publisher pub_global_static_;

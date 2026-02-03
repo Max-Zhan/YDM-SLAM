@@ -15,7 +15,7 @@
       roslaunch ydm_octomap_bridge grid_mapping.launch
 
     Or with custom parameters:
-      roslaunch ydm_octomap_bridge grid_mapping.launch robot_radius:=0.40
+      roslaunch ydm_octomap_bridge grid_mapping.launch robot_radius:=0.40 obstacle_max_z:=2.5
   -->
 
   <arg name="global_frame" default="map" />
@@ -23,6 +23,10 @@
   <arg name="robot_base_frame" default="base_footprint" />
   <arg name="robot_radius" default="0.30" />
   <arg name="max_range" default="8.0" />
+  
+  <!-- Height filtering for obstacle detection (see config/height_filter.yaml) -->
+  <arg name="obstacle_min_z" default="0.05" />
+  <arg name="obstacle_max_z" default="3.0" />
 
   <node pkg="ydm_octomap_bridge" type="dynprob_grid_mapper" name="dynprob_grid_mapper" output="screen">
     <!-- Global costmap configuration -->
@@ -45,12 +49,18 @@
     <param name="dyn_block_th" value="0.65" />
     <param name="k_dyn_global" value="90.0" />
 
+    <!-- Static occupancy decay (handles SLAM drift artifacts during rotation) -->
+    <!-- tau_static: Time constant for decay (seconds). Lower = faster decay -->
+    <!-- static_decay_rate: How much log-odds decays per tau_static period -->
+    <param name="tau_static" value="25.0" />
+    <param name="static_decay_rate" value="0.15" />
+
     <!-- Static occupancy sensitivity -->
     <param name="static_w_min" value="0.10" />
-    <param name="p_hit" value="0.85" />
-    <param name="p_miss" value="0.40" />
-    <param name="p_occ_th" value="0.50" />
-    <param name="p_free_th" value="0.30" />
+    <param name="p_hit" value="0.80" />
+    <param name="p_miss" value="0.25" />
+    <param name="p_occ_th" value="0.55" />
+    <param name="p_free_th" value="0.35" />
 
     <!-- Safety inflation (based on robot radius) -->
     <param name="r_inflation_static" value="$(arg robot_radius)" />
@@ -59,6 +69,20 @@
 
     <!-- Update rate and sensor range -->
     <param name="update_rate_hz" value="5.0" />
+    <!-- Strict time sync + rotation gating (anti-smearing) -->
+    <param name="strict_time_sync" value="true" />
+    <param name="max_time_skew" value="0.05" />
+    <param name="max_yaw_rate" value="0.8" />
+    <!-- Fixed sensor extrinsic correction (RPY in radians) -->
+    <param name="enable_extrinsic_correction" value="true" />
+    <param name="sensor_rpy_roll" value="-1.5707963" />
+    <param name="sensor_rpy_pitch" value="0.0" />
+    <param name="sensor_rpy_yaw" value="-1.5707963" />
     <param name="max_range" value="$(arg max_range)" />
+    
+    <!-- Height filtering for obstacle detection -->
+    <!-- 调整说明: 修改 config/height_filter.yaml 中的值，然后重启此节点 -->
+    <param name="obstacle_min_z" value="$(arg obstacle_min_z)" />
+    <param name="obstacle_max_z" value="$(arg obstacle_max_z)" />
   </node>
 </launch>

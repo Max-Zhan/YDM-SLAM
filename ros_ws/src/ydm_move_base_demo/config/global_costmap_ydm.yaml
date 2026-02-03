@@ -12,6 +12,7 @@ global_costmap:
 
   plugins:
     - {name: static_layer, type: "costmap_2d::StaticLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}
 
   static_layer:
     map_topic: /ydm/global_costmap_inflated
@@ -19,3 +20,8 @@ global_costmap:
     track_unknown_space: false
     unknown_cost_value: 0
     lethal_cost_threshold: 100
+
+  inflation_layer:
+    enabled: true
+    inflation_radius: 0.40
+    cost_scaling_factor: 2.5

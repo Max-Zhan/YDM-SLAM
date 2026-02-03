@@ -1,2 +1,0 @@
-- setup-file:
-    local-name: /home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/devel_isolated/ydm_octomap_bridge/setup.sh

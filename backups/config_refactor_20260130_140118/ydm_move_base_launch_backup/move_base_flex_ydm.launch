@@ -1,0 +1,197 @@
+<launch>
+  <!--
+    move_base_flex launch file for YDM-SLAM navigation
+    Compatible with existing YDM costmap infrastructure
+  -->
+
+  <arg name="cmd_vel_topic" default="/cmd_vel" />
+  <arg name="global_frame" default="map" />
+  <arg name="local_frame" default="odom" />
+  <arg name="robot_base_frame" default="base_footprint" />
+  <arg name="use_ydm_inflated" default="true" />
+  <arg name="use_teb" default="false" />
+  <arg name="use_ydm_global_planner" default="true" />
+  <arg name="global_costmap_topic" default="/ydm/global_costmap_inflated" />
+  <arg name="local_costmap_topic" default="/ydm/local_costmap_inflated" />
+  <arg name="robot_radius" default="0.30" />
+
+  <!-- ThetaStar planner parameters (can be overridden from run_gazebo_turtlebot.sh) -->
+  <arg name="thetastar_unknown_ratio_max" default="0.80" />
+  <arg name="thetastar_max_unk_run" default="5.0" />
+  <arg name="thetastar_unknown_total_max" default="20.0" />
+  <arg name="thetastar_free_th" default="40" />
+  <arg name="thetastar_lethal_th" default="50" />
+  <arg name="thetastar_lambda_dyn" default="20.0" />
+
+  <!-- Load all parameters into the move_base_flex namespace (groups cannot be inside nodes) -->
+  <group ns="move_base_flex">
+    <!-- Core MBF parameters -->
+    <rosparam file="$(find ydm_move_base_demo)/config/mbf_costmap_nav_params.yaml" command="load" />
+
+    <!-- Costmap common parameters -->
+    <rosparam ns="global_costmap" file="$(find ydm_move_base_demo)/config/costmap_common.yaml" command="load" subst_value="true" />
+    <rosparam ns="local_costmap" file="$(find ydm_move_base_demo)/config/costmap_common.yaml" command="load" subst_value="true" />
+
+    <!-- Costmap-specific parameters -->
+    <group unless="$(arg use_ydm_inflated)">
+      <rosparam file="$(find ydm_move_base_demo)/config/global_costmap.yaml" command="load" subst_value="true" />
+      <rosparam file="$(find ydm_move_base_demo)/config/local_costmap.yaml" command="load" subst_value="true" />
+    </group>
+
+    <group if="$(arg use_ydm_inflated)">
+      <rosparam file="$(find ydm_move_base_demo)/config/global_costmap_ydm.yaml" command="load" subst_value="true" />
+      <rosparam file="$(find ydm_move_base_demo)/config/local_costmap_ydm.yaml" command="load" subst_value="true" />
+
+      <!-- Force static-layer wiring to YDM grids -->
+      <rosparam ns="global_costmap" subst_value="true">
+        plugins:
+          - {name: static_layer, type: "costmap_2d::StaticLayer"}
+        static_layer:
+          enabled: true
+          map_topic: $(arg global_costmap_topic)
+          subscribe_to_updates: false
+          track_unknown_space: false
+          unknown_cost_value: -1
+          lethal_cost_threshold: 100
+      </rosparam>
+
+      <rosparam ns="local_costmap" subst_value="true">
+        plugins:
+          - {name: static_layer, type: "costmap_2d::StaticLayer"}
+        static_layer:
+          enabled: true
+          map_topic: $(arg local_costmap_topic)
+          subscribe_to_updates: true
+          track_unknown_space: false
+          unknown_cost_value: -1
+          lethal_cost_threshold: 100
+      </rosparam>
+    </group>
+
+    <!-- Planner configuration -->
+    <rosparam file="$(find ydm_move_base_demo)/config/mbf_planners.yaml" command="load" subst_value="true" />
+
+    <!-- Controller configuration -->
+    <group unless="$(arg use_teb)">
+      <rosparam file="$(find ydm_move_base_demo)/config/base_local_planner.yaml" command="load" subst_value="true" />
+    </group>
+
+    <group if="$(arg use_teb)">
+      <rosparam file="$(find ydm_move_base_demo)/config/teb_local_planner.yaml" command="load" subst_value="true" />
+    </group>
+
+    <!-- MBF expects controllers as a list; controllers/0/* is not sufficient -->
+    <rosparam param="controllers">
+      - name: "TrajectoryPlanner"
+        type: "base_local_planner/TrajectoryPlannerROS"
+      - name: "TEB"
+        type: "teb_local_planner/TebLocalPlannerROS"
+    </rosparam>
+
+    <param name="default_controller" value="TrajectoryPlanner" unless="$(arg use_teb)" />
+    <param name="default_controller" value="TEB" if="$(arg use_teb)" />
+
+    <!-- Recovery behaviors -->
+    <rosparam file="$(find ydm_move_base_demo)/config/mbf_recovery_behaviors.yaml" command="load" />
+
+    <!-- YDM Theta* planner parameters -->
+    <group if="$(arg use_ydm_global_planner)">
+      <param name="default_planner" value="YdmThetaStar" />
+
+      <rosparam ns="YdmThetaStar" subst_value="true">
+        # Unknown space handling (passed from shell)
+        unknown_ratio_max: $(arg thetastar_unknown_ratio_max)
+        max_unk_run: $(arg thetastar_max_unk_run)
+        unknown_total_max: $(arg thetastar_unknown_total_max)
+
+        # Cost thresholds (passed from shell)
+        free_th: $(arg thetastar_free_th)
+        lethal_th: $(arg thetastar_lethal_th)
+        lambda_dyn: $(arg thetastar_lambda_dyn)
+
+        # Planning performance
+        max_planning_time: 5.0
+        use_dijkstra: false
+
+        # Path optimization
+        allow_unknown: true
+        neutral_cost: 50
+        lethal_cost: 253
+
+        # Smoothing parameters
+        smooth_path: true
+        smooth_factor: 0.3
+
+        # Debug options
+        visualize_potential: false
+      </rosparam>
+    </group>
+
+    <!-- NavFn planner parameters -->
+    <group unless="$(arg use_ydm_global_planner)">
+      <param name="default_planner" value="Navfn" />
+
+      <rosparam ns="Navfn">
+        # Planning algorithm
+        allow_unknown: true
+        use_dijkstra: true
+        use_quadratic: true
+
+        # Cost parameters
+        neutral_cost: 50
+        lethal_cost: 253
+
+        # Performance
+        default_tolerance: 0.1
+
+        # Visualization
+        visualize_potential: false
+
+        # Path following
+        planner_window_x: 0.0
+        planner_window_y: 0.0
+        planner_costmap_publish_frequency: 0.0
+      </rosparam>
+    </group>
+
+    <!-- Frame configuration -->
+    <param name="global_costmap/global_frame" value="$(arg global_frame)" />
+    <param name="global_costmap/robot_base_frame" value="$(arg robot_base_frame)" />
+    <param name="local_costmap/global_frame" value="$(arg local_frame)" />
+    <param name="local_costmap/robot_base_frame" value="$(arg robot_base_frame)" />
+
+    <!-- Transform tolerance -->
+    <param name="global_costmap/transform_tolerance" value="0.4" />
+    <param name="local_costmap/transform_tolerance" value="0.4" />
+
+    <!-- Ensure costmaps actually publish for RViz/debugging -->
+    <param name="global_costmap/update_frequency" value="5.0" />
+    <param name="global_costmap/publish_frequency" value="2.0" />
+    <param name="global_costmap/always_send_full_costmap" value="true" />
+    <param name="local_costmap/update_frequency" value="10.0" />
+    <param name="local_costmap/publish_frequency" value="5.0" />
+    <param name="local_costmap/always_send_full_costmap" value="true" />
+
+    <!-- Oscillation parameters -->
+    <param name="oscillation_timeout" value="60.0" />
+    <param name="oscillation_distance" value="0.05" />
+  </group>
+
+  <!-- move_base_flex node -->
+  <node pkg="mbf_costmap_nav" type="mbf_costmap_nav" name="move_base_flex" output="screen">
+    <!-- Remap cmd_vel -->
+    <remap from="cmd_vel" to="$(arg cmd_vel_topic)" />
+
+    <!-- Remap move_base action for compatibility -->
+    <remap from="move_base" to="move_base_flex/move_base" />
+  </node>
+
+  <!-- Bridge RViz /move_base_simple/goal into MBF action goals -->
+  <node pkg="ydm_move_base_demo" type="simple_goal_to_mbf.py" name="simple_goal_to_mbf" output="screen">
+    <param name="action_name" value="/move_base_flex/move_base" />
+    <param name="simple_goal_topic" value="/move_base_simple/goal" />
+    <!-- Empty planner/controller means use default from MBF -->
+    <!-- <rosparam param="recovery_behaviors">[]</rosparam> -->
+  </node>
+
+</launch>

@@ -1,8 +1,0 @@
-prefix=/home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/install_isolated
-
-Name: ydm_octomap_bridge
-Description: Description of ydm_octomap_bridge
-Version: 0.0.1
-Cflags: 
-Libs: -L${prefix}/lib 
-Requires: roscpp sensor_msgs pcl_ros pcl_conversions

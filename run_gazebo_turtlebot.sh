@@ -44,135 +44,10 @@ QUEUE_SIZE="${QUEUE_SIZE:-10}"
 CMD_VEL_TOPIC="${CMD_VEL_TOPIC:-/cmd_vel}"
 
 # ========================================
-# YDM-SLAM 动态概率配置
+# YDM-SLAM 环境变量配置
 # ========================================
-export YDM_YOLO_MODEL_PATH="$SCRIPT_DIR/models/yolo11s-seg.onnx"
-export YDM_FORCE_YOLO_ONLY_FRAMES=0
-
-# 低频观测（统一步长）
-# 说明：Tracking.cc 里 residual/FlowNet 调度使用 YdmObsStride()，因此该值也会影响 FastFlowNet 执行频率。
-export YDM_OBS_STRIDE=${YDM_OBS_STRIDE:-5}
-# 若你希望“从第一帧开始就每 N 帧跑一次”，把 warmup 设为 0
-export YDM_OBS_WARMUP_FRAMES=${YDM_OBS_WARMUP_FRAMES:-0}
-export YDM_VERIFY_DEBUG_ONLY=0
-
-# YOLO 阈值
-export YDM_YOLO_CONF_TH=0.5
-export YDM_YOLO_NMS_TH=0.45
-export YDM_YOLO_MASK_TH=0.5
-
-# FlowNet 配置
-export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
-export YDM_FLOW_NET_KIND=FASTFLOWNET
-
-# ROS 实时发布
-export YDM_ROS=1
-export YDM_PCD_DUMP_DYNAMIC=0
-export YDM_PCD_GLOBAL=${YDM_PCD_GLOBAL:-1}
-export YDM_PCD_REBUILD_ON_MAP_UPDATE=1
-export YDM_PCD_REBUILD_STRIDE=${YDM_PCD_REBUILD_STRIDE:-1}
-export YDM_PCD_REBUILD_ON_KF=${YDM_PCD_REBUILD_ON_KF:-0}
-export YDM_PCD_REBUILD_KF_STRIDE=${YDM_PCD_REBUILD_KF_STRIDE:-0}
-export YDM_ROS_MAP_RATE_HZ=${YDM_ROS_MAP_RATE_HZ:-10}
-
-# 深度范围过滤 (匹配相机规格: 0.1m - 5.0m)
-export YDM_PCD_MIN_DEPTH=${YDM_PCD_MIN_DEPTH:-0.05}
-export YDM_PCD_MAX_DEPTH=${YDM_PCD_MAX_DEPTH:-4.8}
-export YDM_FREE_CLOUD_RANGE=4.8
-
-# TF/Pose Keepalive 配置：当机器人静止时持续发布 TF 和 pose
-export YDM_ROS_TF_RATE_HZ=${YDM_ROS_TF_RATE_HZ:-10}  # 10Hz 发布频率
-
-# Gazebo/URDF 已经发布了相机的 TF（base_link -> realsense_*_optical_frame）。
-# 为了让 TF 树保持单父节点，YDM-SLAM 不再发布 TF，仅发布 /ydm/camera_pose；
-# map->odom 由 ROS 侧桥接节点根据 /ydm/camera_pose + (odom->camera) 计算得到。
-export YDM_ROS_PUBLISH_TF=${YDM_ROS_PUBLISH_TF:-0}
-export YDM_ROS_CAMERA_FRAME=${YDM_ROS_CAMERA_FRAME:-rgbd_camera_color_optical_frame}
-
-# 动态概率可视化
-export YDM_DRAW_DYNPROB=${YDM_DRAW_DYNPROB:-1}
-export YDM_DYN_CULL_MODE=${YDM_DYN_CULL_MODE:-soft}
-export YDM_DYNPROB_TAU_DROP=0.55
-
-# 动态概率日志
-export YDM_DYNPROB_LOG=${YDM_DYNPROB_LOG:-0}
-export YDM_DYNPROB_MASK_STATS=${YDM_DYNPROB_MASK_STATS:-0}
-export YDM_DYNPROB_LOG_PATH=${YDM_DYNPROB_LOG_PATH:-/tmp/ydm_dynprob.log}
-
-# ROS 坐标系转换模式
-export YDM_ROS_TRANSFORM_MODE=${YDM_ROS_TRANSFORM_MODE:-CAMERA_OPTICAL}
-
-# 调试可视化
-export YDM_VIEW_DEBUG=0
-export YDM_VIEW_DEBUG_EVERY=1
-export YDM_VIEW_RESIDUAL_MAX=50
-export YDM_VIEW_FLOW_MAX=15
-
-# 残差计算参数
-export YDM_RESIDUAL_ITERATIONS=5
-
-# 残差调度与复用
-export YDM_RESIDUAL_REUSE=1
-export YDM_RESIDUAL_WARP_REUSE=1
-export YDM_RESIDUAL_MAX_REUSE=1
-export YDM_VERIFY_USE_REUSED_MOTION=1
-export YDM_DEBUG_SCHED=0
-
-# 抑制裂纹/闪烁
-export YDM_DEPTH_EDGE_TH=0.15
-export YDM_VALID_ERODE=2
-export YDM_BG_GRAD_TH=10
-
-# 动态物体检测参数
-export YDM_OVERLAP_DYNAMIC_TH=0.2
-export YDM_REFINE_DILATE=7
-
-# 调试输出
-export YDM_DEBUG_DYNAMIC=0
-export YDM_VERBOSE=0
-export YDM_REF_DEBUG=0
-
-# 背景迭代剥离
-export YDM_BG_PEEL=1
-export YDM_BG_PEEL_ITERS=5
-export YDM_BG_PEEL_STRIDE=4
-export YDM_BG_PEEL_SIGMA_SCALE=6
-export YDM_BG_PEEL_MIN_PX=3.0
-export YDM_BG_PEEL_HUBER_DELTA=5.0
-export YDM_BG_PEEL_MIN_INLIER_RATIO=0.3
-
-# 光流时间平滑
-export YDM_FLOW_SMOOTH=1
-
-# 时序稳定
-export YDM_REF_TEMPORAL=1
-export YDM_REF_ALPHA_ON=0.40
-export YDM_REF_ALPHA_OFF=0.08
-export YDM_REF_P_ON=0.60
-export YDM_REF_P_OFF=0.40
-export YDM_REF_TTL=2
-export YDM_REF_VOTE3=1
-
-# Flow consistency
-export YDM_FLOW_CONSISTENCY=0
-export YDM_FLOW_CONSISTENCY_MODE=KEEP
-export YDM_FLOW_CONSISTENCY_TH=3.0
-
-# 性能计时系统
-export YDM_PERF_TIMING=${YDM_PERF_TIMING:-0}
-export YDM_PERF_TIMING_WINDOW=${YDM_PERF_TIMING_WINDOW:-10}
-
-# FlowNet 异步执行
-export YDM_FLOWNET_ASYNC=${YDM_FLOWNET_ASYNC:-1}
-# 重要：YDM_FLOW_FORCE_PREV=1 会在 Tracking.cc 中强制 residual_stride=1（等价于每帧都跑 FastFlowNet）。
-# 要实现“每 5 帧执行一次”，请保持为 0。
-export YDM_FLOW_FORCE_PREV=${YDM_FLOW_FORCE_PREV:-0}
-export YDM_RESIDUAL_REUSE=${YDM_RESIDUAL_REUSE:-0}
-export YDM_RESIDUAL_WARP_REUSE=${YDM_RESIDUAL_WARP_REUSE:-0}
-
-# 禁用旧的pipeline profiling
-export YDM_PIPELINE_PROFILE=${YDM_PIPELINE_PROFILE:-0}
-export YDM_PIPELINE_PROFILE_EVERY=30
+# 加载集中式环境配置文件
+source "$SCRIPT_DIR/config/ydm_env.sh"
 
 echo ""
 echo "========================================="
@@ -180,12 +55,6 @@ echo "YDM-SLAM Gazebo TurtleBot Configuration"
 echo "========================================="
 echo "RGB Topic:   $RGB_TOPIC"
 echo "Depth Topic: $DEPTH_TOPIC"
-echo "ROS Publishing: $YDM_ROS"
-echo "Transform Mode: $YDM_ROS_TRANSFORM_MODE"
-echo "BG Peeling: $YDM_BG_PEEL (iterations=$YDM_BG_PEEL_ITERS)"
-echo "Temporal Smooth: $YDM_REF_TEMPORAL"
-echo "Performance Timing: $YDM_PERF_TIMING (window=$YDM_PERF_TIMING_WINDOW)"
-echo "FlowNet Async: $YDM_FLOWNET_ASYNC"
 echo "========================================="
 echo ""
 
@@ -202,7 +71,16 @@ fi
 ENABLE_SLAM="${ENABLE_SLAM:-1}"
 ENABLE_TF_BRIDGE="${ENABLE_TF_BRIDGE:-1}"
 ENABLE_OCTOMAP="${ENABLE_OCTOMAP:-1}"
-ENABLE_COSTMAP_BUILDER="${ENABLE_COSTMAP_BUILDER:-1}"
+USE_OCTOMAP_COSTMAP="${USE_OCTOMAP_COSTMAP:-1}"
+if [ -z "${ENABLE_COSTMAP_BUILDER+x}" ]; then
+    if [ "$USE_OCTOMAP_COSTMAP" = "1" ]; then
+        ENABLE_COSTMAP_BUILDER="0"
+    else
+        ENABLE_COSTMAP_BUILDER="1"
+    fi
+else
+    ENABLE_COSTMAP_BUILDER="${ENABLE_COSTMAP_BUILDER}"
+fi
 ENABLE_NAVIGATION="${ENABLE_NAVIGATION:-1}"
 ENABLE_EXPLORATION="${ENABLE_EXPLORATION:-1}"  # 默认开启自主探索
 ENABLE_RVIZ="${ENABLE_RVIZ:-1}"
@@ -219,6 +97,21 @@ USE_MOVE_BASE_FLEX="${USE_MOVE_BASE_FLEX:-1}"  # 默认使用 move_base_flex
 
 # 机器人碰撞半径（影响障碍物膨胀）
 ROBOT_RADIUS="${ROBOT_RADIUS:-0.40}"
+
+# 高度过滤参数（影响 OctoMap 和 2D Costmap 生成）
+# 详细说明见 config/turtlebot3_height_config.sh
+# TurtleBot3 Burger: 机器人高度 ~0.19m, 相机高度 0.30m
+OCTOMAP_MIN_Z="${OCTOMAP_MIN_Z:-0.05}"    # OctoMap 最小高度（可视化用）
+OCTOMAP_MAX_Z="${OCTOMAP_MAX_Z:-2.5}"     # OctoMap 最大高度（可视化用）
+OCTOMAP_OCC_MIN_Z="${OCTOMAP_OCC_MIN_Z:-0.05}"  # OctoMap->2D 投影最小高度
+OCTOMAP_OCC_MAX_Z="${OCTOMAP_OCC_MAX_Z:-1.0}"   # OctoMap->2D 投影最大高度
+OCTOMAP_PROB_HIT="${OCTOMAP_PROB_HIT:-0.70}"
+OCTOMAP_PROB_MISS="${OCTOMAP_PROB_MISS:-0.40}"
+OCTOMAP_CLAMP_MIN="${OCTOMAP_CLAMP_MIN:-0.12}"
+OCTOMAP_CLAMP_MAX="${OCTOMAP_CLAMP_MAX:-0.97}"
+OCTOMAP_COMPRESS="${OCTOMAP_COMPRESS:-1}"
+OBSTACLE_MIN_Z="${OBSTACLE_MIN_Z:-0.05}"  # Costmap 障碍物最小高度（导航关键）
+OBSTACLE_MAX_Z="${OBSTACLE_MAX_Z:-0.40}"  # Costmap 障碍物最大高度（导航关键，机器人高0.31m）
 
 # 将 1/0 转换为 roslaunch 需要的 true/false
 _bool() { [ "$1" = "1" ] && echo "true" || echo "false"; }
@@ -247,6 +140,7 @@ echo "  [1] YDM-SLAM: $([ "$ENABLE_SLAM" = "1" ] && echo "✅" || echo "❌")"
 echo "  [2] TF 桥接: $([ "$ENABLE_TF_BRIDGE" = "1" ] && echo "✅" || echo "❌")"
 echo "  [3] OctoMap: $([ "$ENABLE_OCTOMAP" = "1" ] && echo "✅" || echo "❌")"
 echo "  [4] Costmap 构建: $([ "$ENABLE_COSTMAP_BUILDER" = "1" ] && echo "✅" || echo "❌")"
+echo "  [4b] OctoMap->Costmap Relay: $([ "$USE_OCTOMAP_COSTMAP" = "1" ] && echo "✅" || echo "❌")"
 echo "  [5] 导航栈: $([ "$ENABLE_NAVIGATION" = "1" ] && echo "✅" || echo "❌")"
 echo "  [6] 探索规划: $([ "$ENABLE_EXPLORATION" = "1" ] && echo "✅" || echo "❌")"
 echo "  [7] RViz: $([ "$ENABLE_RVIZ" = "1" ] && echo "✅" || echo "❌")"
@@ -350,55 +244,8 @@ else
 fi
 sleep 1
 
-# 先做预热旋转，让 SLAM 建立初始地图
-echo ""
-echo "========================================="
-echo "🔄 开始 360 度旋转预热 (Warm-up)"
-echo "========================================="
-echo "等待 5 秒让系统稳定..."
-sleep 5
-
-echo "检查速度话题: ${CMD_VEL_TOPIC}"
-if rostopic list 2>/dev/null | grep -Fqx "${CMD_VEL_TOPIC}"; then
-    # 提示订阅者情况（没有订阅者时机器人通常不会动）
-    if timeout 2 rostopic info "${CMD_VEL_TOPIC}" 2>/dev/null | grep -q "Subscribers: None"; then
-        echo "⚠️  警告: ${CMD_VEL_TOPIC} 没有订阅者，底盘可能不会响应速度命令"
-        echo "   建议先运行: rostopic list | grep cmd_vel"
-        echo "   然后设置: CMD_VEL_TOPIC=<实际话题> ./run_gazebo_turtlebot.sh"
-    fi
-else
-    echo "⚠️  警告: 未找到速度话题 ${CMD_VEL_TOPIC}"
-    echo "   建议先运行: rostopic list | grep cmd_vel"
-    echo "   然后设置: CMD_VEL_TOPIC=<实际话题> ./run_gazebo_turtlebot.sh"
-fi
-
-# 0.2 rad/s * 20s = 4 rad ~= 229 degree
-rostopic pub -1 "${CMD_VEL_TOPIC}" geometry_msgs/Twist "linear:
-  x: 0.0
-  y: 0.0
-  z: 0.0
-angular:
-  x: 0.0
-  y: 0.0
-  z: 0.2"
-
-echo "正在旋转..."
-sleep 20
-
-# Stop
-rostopic pub -1 "${CMD_VEL_TOPIC}" geometry_msgs/Twist "linear:
-  x: 0.0
-  y: 0.0
-  z: 0.0
-angular:
-  x: 0.0
-  y: 0.0
-  z: 0.0"
-echo "✅ 预热完成"
-sleep 2
-
 # ========================================
-# 3. 模块化启动各个组件
+# 3. 分阶段启动模块
 # ========================================
 
 # 存储后台进程 PID
@@ -421,57 +268,113 @@ trap cleanup_modules EXIT
 
 echo ""
 echo "========================================="
-echo "🚀 启动模块化导航系统"
+echo "Phase 1: 启动地图构建基础设施"
 echo "========================================="
 
 # 3.1 TF 桥接（如果启用）
 if [ "$ENABLE_TF_BRIDGE" = "1" ]; then
-    echo ""
-    echo "========================================="
-    echo "[1/6] 启动 TF 桥接 (map->odom)"
-    echo "========================================="
+    echo "启动 TF 桥接 (map->odom)..."
     roslaunch ydm_octomap_bridge tf_bridge.launch \
         map_frame:="${FRAME_ID}" \
         odom_frame:="${ODOM_FRAME}" \
         camera_frame:="${YDM_ROS_CAMERA_FRAME}" &
     BG_PIDS+=($!)
-    echo "✅ TF 桥接已启动 (PID: ${BG_PIDS[-1]})"
     sleep 1
 fi
 
 # 3.2 OctoMap（如果启用）
 if [ "$ENABLE_OCTOMAP" = "1" ]; then
-    echo ""
-    echo "========================================="
-    echo "[2/6] 启动 OctoMap Server"
-    echo "========================================="
+    echo "启动 OctoMap Server (with VoxelGrid pre-filter)..."
     roslaunch ydm_octomap_bridge octomap_from_ydm.launch \
         frame_id:="${FRAME_ID}" \
-        resolution:=0.10 \
-        cloud_in:=/ydm/static_cloud_cam \
+        resolution:=0.20 \
+        cloud_in:=/ydm/static_cloud_map \
         max_range:=8.0 \
-        filter_speckles:=true &
+        raycast_range:=8.0 \
+        enable_voxel_filter:=true \
+        voxel_leaf_size:=0.20 \
+        filter_speckles:=true \
+        compress_map:="$(_bool "$OCTOMAP_COMPRESS")" \
+        prob_hit:="${OCTOMAP_PROB_HIT}" \
+        prob_miss:="${OCTOMAP_PROB_MISS}" \
+        clamping_min:="${OCTOMAP_CLAMP_MIN}" \
+        clamping_max:="${OCTOMAP_CLAMP_MAX}" \
+        pointcloud_min_z:="${OCTOMAP_MIN_Z}" \
+        pointcloud_max_z:="${OCTOMAP_MAX_Z}" \
+        occupancy_min_z:="${OCTOMAP_OCC_MIN_Z}" \
+        occupancy_max_z:="${OCTOMAP_OCC_MAX_Z}" \
+        enable_costmap_relay:="$(_bool "$USE_OCTOMAP_COSTMAP")" \
+        enable_static_relay:="$(_bool "$USE_OCTOMAP_COSTMAP")" \
+        projected_map_topic:="/projected_map" \
+        costmap_global_topic:="/ydm/global_costmap_inflated" \
+        costmap_local_topic:="/ydm/local_costmap_inflated" \
+        global_static_topic:="/ydm/global_static" &
     BG_PIDS+=($!)
-    echo "✅ OctoMap 已启动 (PID: ${BG_PIDS[-1]})"
     sleep 1
 fi
 
 # 3.3 Costmap 构建器（如果启用）
 if [ "$ENABLE_COSTMAP_BUILDER" = "1" ]; then
-    echo ""
-    echo "========================================="
-    echo "[3/6] 启动 2D Costmap 构建器"
-    echo "========================================="
+    echo "启动 2D Costmap 构建器..."
     roslaunch ydm_octomap_bridge grid_mapping.launch \
         global_frame:="${FRAME_ID}" \
         odom_frame:="${ODOM_FRAME}" \
         robot_base_frame:=base_footprint \
         robot_radius:="${ROBOT_RADIUS}" \
-        max_range:=8.0 &
+        max_range:=8.0 \
+        obstacle_min_z:="${OBSTACLE_MIN_Z}" \
+        obstacle_max_z:="${OBSTACLE_MAX_Z}" &
     BG_PIDS+=($!)
-    echo "✅ Costmap 构建器已启动 (PID: ${BG_PIDS[-1]})"
-    sleep 1
+    sleep 2
 fi
+
+# ========================================
+# 4. 执行 Warm-up (此时地图构建器已在监听)
+# ========================================
+echo ""
+echo "========================================="
+echo "Phase 2: 开始 360 度旋转预热 (Warm-up)"
+echo "========================================="
+echo "等待 2 秒确保地图节点就绪..."
+sleep 2
+
+echo "检查速度话题: ${CMD_VEL_TOPIC}"
+if rostopic list 2>/dev/null | grep -Fqx "${CMD_VEL_TOPIC}"; then
+    # 0.3 rad/s * 21s ~= 6.3 rad (约360度)
+    rostopic pub -1 "${CMD_VEL_TOPIC}" geometry_msgs/Twist "linear:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+angular:
+  x: 0.0
+  y: 0.0
+  z: 0.2"
+
+    echo "正在旋转构建初始地图..."
+    sleep 25
+
+    # Stop
+    rostopic pub -1 "${CMD_VEL_TOPIC}" geometry_msgs/Twist "linear:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+angular:
+  x: 0.0
+  y: 0.0
+  z: 0.0"
+    echo "✅ 预热完成，初始地图应已建立"
+else
+    echo "⚠️  跳过旋转: 未找到速度话题"
+fi
+sleep 1
+
+# ========================================
+# 5. 启动导航与决策模块
+# ========================================
+echo ""
+echo "========================================="
+echo "Phase 3: 启动导航与探索决策"
+echo "========================================="
 
 # 3.4 导航栈（如果启用）
 if [ "$ENABLE_NAVIGATION" = "1" ]; then
@@ -486,26 +389,29 @@ if [ "$ENABLE_NAVIGATION" = "1" ]; then
     echo "  使用TEB规划器: ${USE_TEB}"
     echo "  使用YDM Theta*规划器: ${USE_YDM_GLOBAL_PLANNER}"
 
+    # # Fully parameterized launch (preferred; keep defaults centralized in this script)
+    # roslaunch ydm_move_base_demo move_base_flex_ydm.launch \
+    #     cmd_vel_topic:=${CMD_VEL_TOPIC} \
+    #     global_frame:=${FRAME_ID} \
+    #     local_frame:=${ODOM_FRAME} \
+    #     robot_base_frame:=base_footprint \
+    #     use_ydm_inflated:=${USE_YDM_INFLATED_BOOL} \
+    #     use_teb:=${USE_TEB_BOOL} \
+    #     use_ydm_global_planner:=${USE_YDM_GLOBAL_PLANNER_BOOL} \
+    #     global_costmap_topic:=/ydm/global_costmap_inflated \
+    #     local_costmap_topic:=/ydm/local_costmap_inflated \
+    #     thetastar_unknown_ratio_max:=${THETASTAR_UNKNOWN_RATIO_MAX} \
+    #     thetastar_max_unk_run:=${THETASTAR_MAX_UNK_RUN} \
+    #     thetastar_unknown_total_max:=${THETASTAR_UNKNOWN_TOTAL_MAX} \
+    #     thetastar_free_th:=${THETASTAR_FREE_TH} \
+    #     thetastar_lethal_th:=${THETASTAR_LETHAL_TH} \
+    #     thetastar_lambda_dyn:=${THETASTAR_LAMBDA_DYN} \
+    #     robot_radius:=${ROBOT_RADIUS} &
+    # BG_PIDS+=($!)
+
+    # Minimal launch (fallback)
     roslaunch ydm_move_base_demo move_base_flex_ydm.launch &
     BG_PIDS+=($!)
-    # roslaunch ydm_move_base_demo move_base_flex_ydm.launch \
-    #     cmd_vel_topic:="${CMD_VEL_TOPIC}" \
-    #     global_frame:="${FRAME_ID}" \
-    #     local_frame:="${ODOM_FRAME}" \
-    #     robot_base_frame:="base_footprint" \
-    #     use_ydm_inflated:="${USE_YDM_INFLATED_BOOL}" \
-    #     use_teb:="${USE_TEB_BOOL}" \
-    #     use_ydm_global_planner:="${USE_YDM_GLOBAL_PLANNER_BOOL}" \
-    #     global_costmap_topic:="/ydm/global_costmap_inflated" \
-    #     local_costmap_topic:="/ydm/local_costmap_inflated" \
-    #     thetastar_unknown_ratio_max:="${THETASTAR_UNKNOWN_RATIO_MAX}" \
-    #     thetastar_max_unk_run:="${THETASTAR_MAX_UNK_RUN}" \
-    #     thetastar_unknown_total_max:="${THETASTAR_UNKNOWN_TOTAL_MAX}" \
-    #     thetastar_free_th:="${THETASTAR_FREE_TH}" \
-    #     thetastar_lethal_th:="${THETASTAR_LETHAL_TH}" \
-    #     thetastar_lambda_dyn:="${THETASTAR_LAMBDA_DYN}" \
-    #     robot_radius:="${ROBOT_RADIUS}" &
-    # BG_PIDS+=($!)
     echo "✅ 导航栈已启动 (PID: ${BG_PIDS[-1]})"
 
     # 重要：roslaunch 在后台失败时，脚本不会立刻退出；这里做一次节点存在性检查。

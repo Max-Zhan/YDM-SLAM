@@ -1,2 +1,0 @@
-- setup-file:
-    local-name: /home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/devel_isolated/realsense_gazebo_plugin/setup.sh

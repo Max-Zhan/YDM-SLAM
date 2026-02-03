@@ -7,6 +7,7 @@
 ## Project Layout
 - `src/` and `include/`: core ORB-SLAM3 implementation plus YDM extensions.
 - `Examples/`: dataset entrypoints and YAML configs.
+- `scripts/`: ROS and debugging helpers (often used by `run_*.sh`).
 - `run_*.sh`: wrapper scripts (often with hardcoded dataset paths).
 - `Vocabulary/`: ORB vocabulary archive.
 - `models/`, `FastFlowNet/`, `NeuFlowV2/`: ONNX models and flow utilities.
@@ -47,9 +48,11 @@
 
 ### Single "Test" / Quick Validation
 - Static RGB-D demo (single-run check):
-  - `./run_static.sh`
+  - `./scripts/run_static.sh`
 - Dynamic RGB-D demo (single-run check):
   - `./run_dynamic.sh`
+- ROS stack quick check (requires roscore/gazebo setup):
+  - `./scripts/run_ros.sh`
 - Flow utility check (hardcoded dataset path inside script):
   - `python FastFlowNet/test_tum_dataset.py`
 - Flow inference tool (manual optical flow test):
@@ -57,21 +60,25 @@
 
 Notes:
 - `run_*.sh` scripts have hardcoded dataset paths. Update paths or set env vars before running.
-- ROS stack validation uses `./run_ros.sh` and `./run_gazebo_turtlebot.sh`.
+- ROS stack validation uses `./scripts/run_ros.sh` and `./run_gazebo_turtlebot.sh`.
 - Python utilities in `tools/`: `pcd_to_gif.py`, `merge_pcds.py`, `inspect_onnx_io.py`.
 
 ## Runtime / Demo Commands
-- Static demo: `./run_static.sh`
+- Static demo: `./scripts/run_static.sh`
 - Dynamic demo: `./run_dynamic.sh`
-- ROS visualization stack: `./run_ros.sh` (supports `--with-slam`)
+- ROS visualization stack: `./scripts/run_ros.sh` (supports `--with-slam`)
 - Gazebo + TurtleBot: `./run_gazebo_turtlebot.sh`
+- Gazebo simple: `./run_gazebo_simple.sh`
+- Manual navigation: `./run_manual_navigation.sh`
+- SLAM mapping: `./run_slam_mapping.sh`
+- Small house experiment: `./run_small_house_experiment.sh`
 - Tools: `./tools/flow_infer` (built by `flow_infer` target)
 
 ## Debugging (ROS/Nav)
-- TF / SLAM / map->odom chain: `./diagnose_tf.sh`, `./diagnose_slam.sh`, `./diagnose_map_continuity.sh`
-- Planning / MBF / spinning: `./diagnose_planning_failure.sh`, `./diagnose_mbf_costmap.sh`, `./diagnose_spinning.sh`, `./diagnose_local_planner.sh`
-- Robot not moving: `./diagnose_robot_not_moving.sh`
-- OctoMap artifacts: `./diagnose_octomap_walls.sh`
+- Costmap diagnostics: `./diagnose_costmap_delay.sh`, `./scripts/diagnose_costmap.sh`, `./scripts/diagnose_red_costmap.sh`
+- SLAM initialization: `./scripts/check_slam_init.sh`, `./scripts/quick_diagnose.sh`
+- Costmap fixes: `./scripts/fix_costmap_pink.sh`
+- MBF reference: `./scripts/mbf_quick_ref.sh`
 
 ## Environment Configuration
 - All runtime configuration uses `YDM_*` environment variables.
@@ -97,6 +104,7 @@ Notes:
   - Project headers
   - Third-party headers (OpenCV, Eigen, Sophus, etc.)
   - STL headers
+- Prefer forward declarations in headers when practical, but follow nearby file patterns.
 
 ### Naming Conventions
 - Namespaces: `ORB_SLAM3`.
@@ -110,11 +118,13 @@ Notes:
 - Use `cv::Mat` for image/flow buffers; preserve expected types (e.g., `CV_32FC2` for flow).
 - Use `Eigen::Matrix` and `Eigen::Vector` types consistently when in pose/math code.
 - Prefer `nullptr` in new code, but keep existing style when editing legacy blocks.
+- Avoid changing ownership models in existing classes; raw pointers are common and expected.
 
 ### Error Handling and Logging
 - The codebase favors early returns and `std::cout`/`std::cerr` logging over exceptions.
 - Check file existence and parameter parsing results; emit clear error messages.
 - Environment variables are read via `std::getenv`, parsed with `std::stoi`, often guarded by `try/catch` with defaults.
+- In ROS nodes, keep logging consistent with existing `ROS_*` or `std::cout` usage in that file.
 
 ### Threading and Ownership
 - Many components are raw-pointer based; follow existing ownership rules (e.g., `mpAtlas`, `mpViewer`).

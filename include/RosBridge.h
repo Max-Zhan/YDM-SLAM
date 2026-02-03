@@ -11,6 +11,7 @@
 #include <ros/ros.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <geometry_msgs/PoseStamped.h>
+#include <std_msgs/Empty.h>
 #include <tf2_ros/transform_broadcaster.h>
 
 // Avoid OpenCV cvflann macro leaking into PCL/flann headers
@@ -50,6 +51,8 @@ public:
         const pcl::PointCloud<pcl::PointXYZRGBA>* dynamic_map_orb,
         double timestamp_sec);
 
+    void PublishMapReset();
+
     // Publish camera pose TF (map->odom or map->camera).
     // This allows System.cc to publish TF on every tracked frame (30Hz)
     // instead of waiting for KeyFrames (low frequency).
@@ -83,6 +86,7 @@ private:
     ros::Publisher pub_static_map_;
     ros::Publisher pub_dynamic_map_;
     ros::Publisher pub_pose_;
+    ros::Publisher pub_map_reset_;
 
     tf2_ros::TransformBroadcaster tf_br_;
 

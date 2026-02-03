@@ -1,0 +1,448 @@
+# ============================================
+# YDM 前沿探索规划器配置
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+这些参数经过实验调优，在**保护SLAM跟踪**与**保持探索效率**之间取得平衡。- `path_smooth_iterations: 5` (路径平滑)- `yaw_change_penalty_factor: 150.0` (超限二次惩罚)- `max_yaw_change: 1.047` (60度阈值)- `lambda_heading: 60.0` (基础角度惩罚)**关键参数**:参考了 `kr_3d_active_ms_slam` 的 yaw_rate 约束思想，并适配到 2D frontier探索场景。4. **切换层**: 约束目标切换角度3. **规划层**: 平滑RRT*路径2. **评分层**: 强化角度惩罚，拒绝大角度目标1. **Stance层**: 优先选择前方观测位置本方案通过**四层防护**解决大幅度旋转问题：## 总结```int path_smooth_iterations_ = 5;           // 路径平滑迭代次数bool enable_path_smoothing_ = true;        // 启用路径平滑double yaw_change_penalty_factor_ = 150.0; // 超限角度惩罚系数double max_yaw_change_ = 1.047;            // 最大允许角度变化 (rad)double lambda_heading_ = 30.0;             // 朝向一致性惩罚```cpp确保在类定义中有以下成员变量 (行2438前后):### 10. **成员变量声明**   ```   ORBextractor.scaleFactor: 1.1 # 降低金字塔缩放，提升稳定性   ORBextractor.nFeatures: 1500  # 增加特征点数量   # Examples/RGB-D/TUM*.yaml   ```yaml4. **ORB-SLAM3参数**:   ```   export YDM_DYNPROB_TAU_DROP=0.7  # 提高动态概率阈值   ```bash3. **光流滤波**:   ```   export YDM_YOLO_CONF_THRESHOLD=0.6  # 提高置信度，减少误检   ```bash2. **YOLOv8动态检测阈值**:   ```   min_in_place_vel_theta: 0.2 # 原地旋转最小速度   acc_lim_theta: 1.0          # 降低角加速度   max_vel_theta: 0.5          # 降低最大角速度   # TEB local planner 参数   ```yaml1. **局部规划器参数**:如果上述方案仍不够，可考虑：### 9. **进一步优化建议**```# 或禁用: enable_path_smoothing: false# 减少path_smooth_iterations: 5 -> 3# 如果平滑导致规划变慢```bash#### 8.3 性能问题```rosrun rqt_reconfigure rqt_reconfigure  # 动态调整（如果支持）# 增加lambda_heading和yaw_change_penalty_factor# 如果仍有大幅度旋转rosparam list | grep ydm_frontier_explorer# 如果参数未加载```bash#### 8.2 运行时错误```grep -n "void SmoothPath" ros_ws/src/ydm_exploration_planner/src/ydm_frontier_explorer.cpp# 检查函数是否正确插入在OnPublishTimer之前# 如果提示找不到SmoothPath声明```bash#### 8.1 编译错误### 8. **故障排查**- **覆盖率**: 保持不变或略微提升- **目标切换**: 更稳定，减少抖动- **路径平滑度**: RRT*路径更平滑#### 7.3 探索效率- **动静态分离**: 更准确，减少误分类- **墙体对齐**: 更平直，减少扭曲- **点云密度**: 更均匀，减少稀疏区域#### 7.2 建图质量- **重定位次数**: 显著减少- **跟踪状态**: `Tracking: OK` 保持率 > 95%- **特征点数量**: 稳定在 100+ #### 7.1 SLAM跟踪质量### 7. **预期效果**```# - "switch_angle_change: 0.87" (< max_yaw_change * 1.5)# - "heading_penalty: 31.2" (合理范围)# - "heading_error: 0.52" (< 1.047 rad)# 期望看到：tail -f ~/.ros/log/latest/ydm_frontier_explorer*.log | grep heading# 查看探索器日志```bash#### 6.3 日志分析- **Lost frames**: 应显著减少- **ORB-SLAM status**: `Tracking: OK` 应保持稳定- **Goal switches**: 每次切换时角度变化应 < 90度- **Angular velocity**: 应小于 0.5 rad/s （约28度/秒）#### 6.2 观察指标```rostopic echo /tf | grep base_footprint  # 观察角度变化rostopic echo /ydm_frontier_explorer/selected_goal  # 观察目标选择# 2. 在另一个终端观察./scripts/run_ros.sh --with-slam# 1. 启动SLAM + 导航```bash#### 6.1 单次测试### 6. **测试验证**```rosparam get /ydm_frontier_explorer/lambda_headingrosparam get /ydm_frontier_explorer/max_yaw_change# 查看ROS参数rosrun ydm_exploration_planner ydm_frontier_explorer __name:=test __log_level:=debug# 检查参数是否正确加载```bash#### 5.2 验证配置```catkin_make --pkg ydm_exploration_planner --cmake-args -DCMAKE_BUILD_TYPE=Release# 或使用增量编译catkin_make --pkg ydm_exploration_plannercd /home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws```bash#### 5.1 重新编译### 5. **编译与部署****启发**: 我们在效用函数中综合考虑信息增益和heading_penalty```}    // 综合考虑信息增益和角度变化代价    double g_tmp = vc->g_value_ - vc->gain(vb) + w_ * penal(vc->dist(vb));void Graph::dijkstraSearch(...) {```cpp#### 4.2 Dijkstra搜索最优yaw路径**启发**: 我们采用类似的二次惩罚机制在目标评分中施加角度约束```}    }        return pow(yr - max_yaw_rate_, 2);  // 二次惩罚    } else {        return 0.0;    if (yr <= max_yaw_rate_) {    double yr = diff / dt_;double Graph::penal(const double& diff) {```cpp#### 4.1 yaw_rate约束机制根据 `gitcode/kr_3d_active_ms_slam/exploration_planner/planner/active_perception/src/heading_planner.cpp` 的研究:### 4. **参考实现分析**```lambda_heading: 80.0        # 强化朝向约束max_yaw_change: 0.785       # 限制急转弯path_smooth_iterations: 7   # 增加平滑迭代```yaml**狭窄环境（走廊）**:```max_yaw_change: 1.309       # 允许更大角度path_smooth_iterations: 3   # 减少平滑迭代```yaml**开阔环境（大房间）**:#### 3.2 根据环境调整```yaw_change_penalty_factor: 100.0max_yaw_change: 1.309       # 放宽到75度 (1.309 rad)lambda_heading: 40.0        # 降低朝向惩罚```yaml**如果探索过于保守（不愿转向）**:```yaw_change_penalty_factor: 200.0max_yaw_change: 0.785       # 降低到45度 (0.785 rad)lambda_heading: 80.0        # 进一步提升朝向惩罚```yaml**如果SLAM仍然丢帧**:#### 3.1 根据SLAM性能调整### 3. **参数调优指南**```path_smooth_iterations: 5         # 平滑迭代5次enable_path_smoothing: true       # 启用路径平滑yaw_change_penalty_factor: 150.0  # 超限惩罚系数max_yaw_change: 1.047       # 最大允许角度 60度 (1.047 rad)lambda_heading: 60.0        # 朝向惩罚系数（原30提升到60）```yaml#### 2.2 配置文件 (exploration.yaml)```pnh_.param<int>("path_smooth_iterations", path_smooth_iterations_, 5);pnh_.param<bool>("enable_path_smoothing", enable_path_smoothing_, true);pnh_.param<double>("yaw_change_penalty_factor", yaw_change_penalty_factor_, 150.0);pnh_.param<double>("max_yaw_change", max_yaw_change_, 1.047); // 60度```cpp#### 2.1 代码参数 (ydm_frontier_explorer.cpp 行145-152)### 2. **新增参数配置**- **阈值**: 最大允许90度切换（60度 * 1.5）  ```                      (switch_angle_change < max_yaw_change_ * 1.5);  bool allow_switch = ((time_since_last > 5.0) || (dist_change > 2.0)) &&   const double switch_angle_change = std::abs(NormalizeAngle(switch_heading - robot_yaw));  ```cpp- **实现**:- **策略**: 只允许切换到角度变化合理的目标- **修改位置**: move_base_goal发布逻辑 (行2340-2355)#### 1.4 目标切换角度约束- **安全性**: 每个平滑点都经过碰撞检测  ```  p_smooth.y = 0.25 * path[i-1].y + 0.5 * path[i].y + 0.25 * path[i+1].y;  p_smooth.x = 0.25 * path[i-1].x + 0.5 * path[i].x + 0.25 * path[i+1].x;  ```cpp- **实现**:- **策略**: 迭代中点平滑，减少锯齿状路径- **新增函数**: `SmoothPath()` (行1750-1800)#### 1.3 路径平滑后处理- **效果**: 超过60度的目标会受到150倍的二次惩罚，显著降低优先级  ```  }      heading_penalty += yaw_change_penalty_factor_ * excess_angle * excess_angle;      double excess_angle = heading_error - max_yaw_change_;  if (heading_error > max_yaw_change_) {  double heading_penalty = lambda_heading_ * heading_error;  ```cpp- **实现**:- **策略**: 基础惩罚 + 超限二次惩罚- **修改位置**: 路径代价计算 (行2010-2029)#### 1.2 强化heading_penalty  ```  }      angle_offsets.push_back(-angle_off);      angle_offsets.push_back(angle_off);      // 交替添加正负角度，但优先小角度      if (angle_off > M_PI) break;      double angle_off = i * step;  for (int i = 1; i < 24; ++i) {  angle_offsets.push_back(0.0);  // 构建角度偏移列表，优先搜索小角度偏移（前方）  ```cpp- **实现**: - **策略**: 优先搜索与当前朝向接近的角度，减少大幅度旋转- **修改位置**: `ComputeStance()` 函数 (行568-605)#### 1.1 Stance计算优先前方### 1. **多层次角度平滑机制**## 完整解决方案4. **目标切换缺乏角度约束**：可能切换到背后的目标3. **路径规划器未施加yaw约束**：RRT*/Theta*生成的路径包含急转弯2. **stance计算优先距离而非朝向**：可能选择需要180度转向的观测位置1. **frontier目标选择未考虑朝向连续性**：评分函数对角度变化的惩罚不足**根本原因**：- 建图效果持续恶化，形成恶性循环- costmap 和 octomap 质量下降- ORBSLAM3 跟踪效果差，丢失特征点- 探索规划后的运动出现大幅度旋转（>90度）**症状**：## 问题诊断# ============================================
+
+# ========================================
+# 话题订阅
+# ========================================
+global_costmap_topic: /ydm/global_costmap_inflated
+global_static_topic: /ydm/global_static
+global_dyn_topic: /ydm/global_dyn
+map_frame: map
+base_frame: base_footprint
+
+# ========================================
+# 探索决策频率
+# ========================================
+publish_rate_hz: 1.0  # 每秒重新规划一次
+
+# ========================================
+# TEB 失败监控（暂未使用）
+# ========================================
+teb_fail_topic: /ydm/teb_fail_count
+fail_count_threshold: 10
+enable_teb_fail_monitor: false
+
+# ========================================
+# 路径规划器选择
+# ========================================
+planner_type: thetastar  # 选项: thetastar, rrtstar, move_base
+publish_move_base_goal: true
+move_base_goal_topic: /move_base_simple/goal
+
+# ========================================
+# 前沿检测参数
+# ========================================
+free_th: 25         # 自由空间阈值 (costmap值 <= 此值认为自由)
+lethal_th: 50       # 致命障碍物阈值 (costmap值 >= 此值认为障碍) - 降低以避免穿墙
+min_cluster_cells: 8  # 最小簇大小 (单元格数)
+# 说明：lethal_th从80降低到50，使路径规划器更保守地避开障碍物膨胀区域
+
+# ========================================
+# 观测姿态计算 (Stance Detection)
+# ========================================
+# 机器人应该距离前沿点多远观测
+r_min: 0.4    # 最小观测距离 (m) - 拓宽以适配膨胀 costmap
+r_max: 2.0    # 最大观测距离 (m)
+r_step: 0.1   # 距离搜索步长 (m)
+stance_angle_step_deg: 15.0  # 角度搜索步长 (度)
+
+# 动态障碍物检查
+dyn_block_th: 0.65           # 动态概率阈值 (> 此值则拒绝)
+goal_dyn_check_radius: 0.75  # 目标点周围检查半径 (m)
+
+# ========================================
+# 信息增益计算 (Information Gain)
+# ========================================
+# 粗粒度 IG (用于初筛 top-k)
+r_gain: 3.0  # 粗筛半径 (m)
+top_k: 4     # 保留前 k 个候选
+
+# 精细 IG (用于最终排序)
+r_ig: 4.5                # 精细射线检测半径 (m)
+ig_angle_step_deg: 5.0   # 射线角度步长 (度)
+
+# ========================================
+# 全局视点队列（稳定探索）
+# ========================================
+queue_size: 6                    # 队列长度（Top-K 视点）
+queue_refresh_interval: 20.0     # 队列刷新最小间隔 (s) - 增加到20s
+queue_refresh_frontier_ratio: 0.30  # 前沿簇数量变化比例触发刷新 - 提高到30%
+
+# ========================================
+# 区域优先探索参数
+# ========================================
+enable_region_priority: true      # 启用区域优先探索
+region_radius: 5.0                # 区域半径 (m) - 以锚点为中心的探索区域
+region_completion_threshold: 0.8  # 区域完成度阈值 (80% 完成后切换新区域)
+region_switch_penalty: 2.0        # 跨区域目标的效用惩罚系数（暂未使用）
+min_remaining_tour_ratio: 0.3     # 队列剩余比例阈值 (>30% 时不因 frontier 变化刷新)
+
+# ========================================
+# TSP 排序
+# ========================================
+enable_tsp_ordering: true         # 启用贪心 TSP 排序（最近邻算法）
+tsp_max_clusters: 8               # TSP 最大 cluster 数
+
+# ========================================
+# 相关性衰减（可选）
+# ========================================
+enable_correlation_decay: false   # 启用相关性衰减（访问后降低邻近目标效用）
+correlation_decay_radius: 3.0     # 衰减半径 (m)
+correlation_decay_factor: 0.3     # 衰减因子 (30%)
+
+# ========================================
+# 效用函数权重
+# ========================================
+lambda_dyn: 50.0   # 动态风险惩罚系数
+lambda_unk: 2.0    # 未知空间惩罚系数
+lambda_heading: 60.0 # 朝向一致性惩罚系数 (保护 SLAM，避免回头) - 提升到60以进一步降低旋转
+max_yaw_change: 1.047 # 最大允许角度变化 (rad), 默认60度 (~1.047 rad) - 限制急转弯
+yaw_change_penalty_factor: 150.0 # 超限角度变化的额外惩罚系数 - 对超过max_yaw_change的角度施加二次惩罚
+enable_path_smoothing: true # 启用路径平滑 - 减少RRT*生成的锯齿路径
+path_smooth_iterations: 5 # 路径平滑迭代次数 - 增加到5次以获得更平滑的路径
+fail_cooldown_duration: 10.0 # 规划失败后的冷却时间 (s) - 缩短冷却
+cluster_fail_limit: 6         # 单个目标连续失败次数上限 - 增加尝试次数
+
+# ========================================
+# 自由空间感知参数
+# ========================================
+lambda_free_space: 5.0           # 自由空间奖励权重
+free_space_check_radius: 3.0     # 自由空间检查半径 (m)
+min_free_space_clearance: 0.6    # 最小间隙要求 (m) - 低于此值拒绝该位置
+# 说明：
+# - lambda_free_space: 越大越偏好开阔区域
+# - free_space_check_radius: 检查范围，建议2-5m
+# - min_free_space_clearance: 机器人半径+安全余量，避免狭窄通道
+
+# ========================================
+# 路径约束
+# ========================================
+# 对于探索任务，这些约束应该宽松
+unknown_ratio_max: 1.0       # 路径中最大未知比例 (1.0 = 100%, 即不限制)
+max_unk_run: 100.0           # 连续未知区域最大长度 (m, 100m 基本不触发)
+unknown_total_max: 0.0       # 路径总未知长度 (m, 0 = 不限制)
+
+# ========================================
+# 簇跟踪与冷却
+# ========================================
+cluster_match_dist: 2.5    # 簇匹配距离 (m)
+lock_duration: 45.0        # 目标锁定时长 (s) - 增加到45s，确保完成当前区域
+cooldown_duration: 15.0    # 失败后冷却时长 (s) - 缩短冷却
+
+# ========================================
+# 目标切换策略
+# ========================================
+goal_reached_dist: 0.6          # 目标到达距离阈值 (m)
+min_replan_interval: 4.0        # 最小重规划间隔 (s)
+utility_switch_ratio: 1.8       # 切换目标所需效用比例 (新/旧) - 提高到80%提升才切换
+utility_switch_margin: 2.0      # 切换目标所需效用差值 - 提高阈值
+goal_switch_min_time: 20.0      # 切换目标最小时间间隔 (s) - 增加到20s
+goal_switch_min_dist: 5.0       # 切换目标最小距离差 (m) - 增加到5m，避免附近目标来回切换
+
+# ========================================
+# RRT* 规划器参数 (仅当 planner_type=rrtstar 时使用)
+# ========================================
+rrt_max_iters: 1200      # 最大迭代次数
+rrt_step: 0.6            # 步长 (m)
+rrt_goal_radius: 0.7     # 目标半径 (m)
+rrt_goal_bias: 0.15      # 目标偏向概率
+rrt_rewire_radius: 1.5   # 重连半径 (m)

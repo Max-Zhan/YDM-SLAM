@@ -17,6 +17,9 @@
   <arg name="camera_frame" default="rgbd_camera_color_optical_frame" />
   <arg name="pose_topic" default="/ydm/camera_pose" />
   <arg name="rate_hz" default="30.0" />
+  <!-- For 2D navigation: force z=0 and remove roll/pitch in map->odom -->
+  <arg name="flatten_z" default="true" />
+  <arg name="flatten_roll_pitch" default="true" />
 
   <node pkg="ydm_octomap_bridge" type="map_odom_tf_bridge" name="map_odom_tf_bridge" output="screen">
     <param name="map_frame" value="$(arg map_frame)" />
@@ -24,6 +27,9 @@
     <param name="camera_frame" value="$(arg camera_frame)" />
     <param name="pose_topic" value="$(arg pose_topic)" />
     <param name="rate_hz" value="$(arg rate_hz)" />
+
+    <param name="flatten_z" value="$(arg flatten_z)" />
+    <param name="flatten_roll_pitch" value="$(arg flatten_roll_pitch)" />
 
     <!-- Jump filter to prevent sudden large transforms -->
     <param name="enable_jump_filter" value="true" />

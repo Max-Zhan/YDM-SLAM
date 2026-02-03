@@ -7,16 +7,16 @@ TrajectoryPlanner:
   # Kinematics
   holonomic_robot: false
 
-  # Velocity limits (conservative for ORB-SLAM3 tracking stability)
-  max_vel_x: 0.08
-  min_vel_x: 0.02
-  escape_vel: -0.04
-  max_vel_theta: 0.2
-  min_in_place_vel_theta: 0.05
+  # Velocity limits (balanced for navigation efficiency and SLAM stability)
+  max_vel_x: 0.5              # 提高到0.5 m/s (原0.08，极慢)
+  min_vel_x: 0.05             # 提高到0.05 m/s (原0.02)
+  escape_vel: -0.1            # 提高到-0.1 m/s (原-0.04)
+  max_vel_theta: 0.5          # 提高到0.5 rad/s (原0.2)
+  min_in_place_vel_theta: 0.1 # 提高到0.1 rad/s (原0.05)
 
   # Acceleration limits (smooth starts/stops)
-  acc_lim_x: 0.08
-  acc_lim_theta: 0.15
+  acc_lim_x: 0.3              # 提高到0.3 m/s² (原0.08)
+  acc_lim_theta: 0.4          # 提高到0.4 rad/s² (原0.15)
 
   # Goal tolerances
   xy_goal_tolerance: 0.2

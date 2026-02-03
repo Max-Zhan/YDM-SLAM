@@ -80,18 +80,10 @@ build_project() {
 build_ros_ws() {
 	echo "Building ROS workspace (ros_ws) ..."
 	cd "$ROOT_DIR/ros_ws"
-	catkin_make
+	# Ensure full workspace build (clear any previous whitelist)
+	catkin_make -DCATKIN_WHITELIST_PACKAGES=""
 	
-	# Ensure ydm_exploration_planner is built (catkin sometimes misses it)
-	if [[ -d "$ROOT_DIR/ros_ws/src/ydm_exploration_planner" ]]; then
-		echo "Ensuring ydm_exploration_planner is built..."
-		mkdir -p "$ROOT_DIR/ros_ws/build/ydm_exploration_planner"
-		cd "$ROOT_DIR/ros_ws/build/ydm_exploration_planner"
-		cmake ../../src/ydm_exploration_planner \
-			-DCATKIN_DEVEL_PREFIX=../../devel \
-			-DCATKIN_ENABLE_TESTING=OFF
-		make -j4
-	fi
+	# Full catkin build should cover all packages.
 }
 
 if [[ "$BUILD_MODE" == "rgbd" ]]; then

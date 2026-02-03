@@ -1,8 +1,0 @@
-prefix=/home/max/DynamicSLAM/YOLOv8-ORBSLAM/ros_ws/install_isolated
-
-Name: dynamic_logistics_warehouse
-Description: Description of dynamic_logistics_warehouse
-Version: 1.0.0
-Cflags: 
-Libs: -L${prefix}/lib 
-Requires: 

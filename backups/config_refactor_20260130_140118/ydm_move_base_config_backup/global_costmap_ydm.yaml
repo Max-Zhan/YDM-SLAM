@@ -1,0 +1,21 @@
+# Global costmap driven by YDM inflated grid
+
+global_costmap:
+  global_frame: map
+  robot_base_frame: base_footprint
+  update_frequency: 5.0
+  publish_frequency: 2.0
+  transform_tolerance: 0.4
+
+  rolling_window: false
+  track_unknown_space: false
+
+  plugins:
+    - {name: static_layer, type: "costmap_2d::StaticLayer"}
+
+  static_layer:
+    map_topic: /ydm/global_costmap_inflated
+    subscribe_to_updates: false
+    track_unknown_space: false
+    unknown_cost_value: 0
+    lethal_cost_threshold: 100

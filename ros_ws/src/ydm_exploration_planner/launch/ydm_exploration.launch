@@ -1,56 +1,54 @@
 <launch>
+  <!-- 
+    YDM 前沿探索规划器
+    现在从配置文件加载参数，无需传递大量 launch arguments
+  -->
+  
+  <!-- 可选参数：允许 run_gazebo_turtlebot.sh 覆盖 -->
   <arg name="global_costmap_topic" default="/ydm/global_costmap_inflated" />
   <arg name="global_static_topic" default="/ydm/global_static" />
   <arg name="global_dyn_topic" default="/ydm/global_dyn" />
   <arg name="map_frame" default="map" />
-  <arg name="base_frame" default="base_link" />
-  <arg name="publish_rate_hz" default="1.0" />
-  <arg name="teb_fail_topic" default="/ydm/teb_fail_count" />
-  <arg name="fail_count_threshold" default="10" />
+  <arg name="base_frame" default="base_footprint" />
   <arg name="planner_type" default="thetastar" />
   <arg name="publish_move_base_goal" default="true" />
   <arg name="move_base_goal_topic" default="/move_base_simple/goal" />
-  <arg name="enable_teb_fail_monitor" default="false" />
-  <arg name="unknown_ratio_max" default="1" />
-  <arg name="max_unk_run" default="100.0" />
-  <arg name="unknown_total_max" default="0" />
+  <arg name="enable_frontier_relay" default="true" />
+  <arg name="frontier_points_topic" default="/ydm/frontier_points" />
+  <arg name="frontier_relay_topic" default="/ydm/frontiers" />
 
+  <!-- RViz 可视化（可选）-->
   <arg name="rviz" default="false" />
   <arg name="rviz_config" default="$(find ydm_exploration_planner)/rviz/ydm_exploration.rviz" />
 
+  <!-- 探索节点 -->
   <node pkg="ydm_exploration_planner" type="ydm_frontier_explorer" name="ydm_frontier_explorer" output="screen">
+    <!-- 从 YAML 文件加载默认配置 -->
+    <rosparam command="load" file="$(find ydm_exploration_planner)/config/exploration.yaml" />
+    
+    <!-- Launch 参数覆盖（优先级高于 YAML）-->
     <param name="global_costmap_topic" value="$(arg global_costmap_topic)" />
     <param name="global_static_topic" value="$(arg global_static_topic)" />
     <param name="global_dyn_topic" value="$(arg global_dyn_topic)" />
     <param name="map_frame" value="$(arg map_frame)" />
     <param name="base_frame" value="$(arg base_frame)" />
-    <param name="publish_rate_hz" value="$(arg publish_rate_hz)" />
-    <param name="teb_fail_topic" value="$(arg teb_fail_topic)" />
-    <param name="fail_count_threshold" value="$(arg fail_count_threshold)" />
     <param name="planner_type" value="$(arg planner_type)" />
     <param name="publish_move_base_goal" value="$(arg publish_move_base_goal)" />
     <param name="move_base_goal_topic" value="$(arg move_base_goal_topic)" />
-    <param name="unknown_ratio_max" value="$(arg unknown_ratio_max)" />
-    <param name="max_unk_run" value="$(arg max_unk_run)" />
-    <param name="unknown_total_max" value="$(arg unknown_total_max)" />
-    
-    <!-- Stance detection parameters (widened for inflated costmaps) -->
-    <param name="r_min" value="0.4" />
-    <param name="r_max" value="2.0" />
-    <param name="r_step" value="0.1" />
-    <param name="lethal_th" value="80" />
   </node>
 
-  <group if="$(arg enable_teb_fail_monitor)">
-    <node pkg="ydm_exploration_planner" type="teb_fail_monitor" name="teb_fail_monitor" output="screen">
-      <param name="cmd_vel_topic" value="/cmd_vel" />
-      <param name="status_topic" value="/move_base/status" />
-      <param name="local_plan_topic" value="/move_base/TebLocalPlannerROS/local_plan" />
-      <param name="fail_count_topic" value="/ydm/teb_fail_count" />
-      <param name="fail_count_threshold" value="$(arg fail_count_threshold)" />
-    </node>
+  <!-- 兼容旧的 /ydm/frontiers 话题（由 explorer 发布的 frontier_points relay） -->
+  <group if="$(arg enable_frontier_relay)">
+    <node pkg="topic_tools" type="relay" name="frontier_points_to_frontiers"
+          args="$(arg frontier_points_topic) $(arg frontier_relay_topic)" />
   </group>
 
+  <!-- TEB 失败监控（可选）-->
+  <group if="$(eval arg('rviz') == 'false')">
+    <!-- TEB fail monitor 已在配置文件中设置为 false，此处仅保留结构 -->
+  </group>
+
+  <!-- RViz 可视化 -->
   <group if="$(arg rviz)">
     <node pkg="rviz" type="rviz" name="rviz_ydm_exploration" output="screen"
           args="-d $(arg rviz_config)" />

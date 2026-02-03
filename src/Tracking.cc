@@ -28,6 +28,10 @@
 #include "MLPnPsolver.h"
 #include "GeometricTools.h"
 
+#ifdef YDM_WITH_ROS
+#include "RosBridge.h"
+#endif
+
 #include <opencv2/calib3d/calib3d.hpp>
 
 #include "FlowNetOnnx.h"
@@ -96,7 +100,7 @@ namespace ORB_SLAM3
         return (static_cast<int>(frame_id) % stride == 0);
     }
 
-    Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL)), mnLastPcdRebuildMapChange(-1)
+    Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL)), mnLastPcdRebuildMapChange(-1), mnLastPcdBigChange(-1)
     {
         // Load camera parameters from settings file
         if (settings)
@@ -2427,6 +2431,23 @@ namespace ORB_SLAM3
 
         if (mbMapUpdated && mpPointCloudMapping && (mSensor == System::RGBD || mSensor == System::IMU_RGBD))
         {
+            const int nBigChangeIdx = pCurrentMap->GetLastBigChangeIdx();
+            if (nBigChangeIdx > mnLastPcdBigChange)
+            {
+                mnLastPcdBigChange = nBigChangeIdx;
+#ifdef YDM_WITH_ROS
+                bool enable_map_reset = true;
+                if (const char* env = std::getenv("YDM_ENABLE_MAP_RESET"))
+                {
+                    try { enable_map_reset = std::stoi(std::string(env)) != 0; }
+                    catch (...) { enable_map_reset = true; }
+                }
+                if (enable_map_reset)
+                {
+                    ORB_SLAM3::RosBridge::Instance().PublishMapReset();
+                }
+#endif
+            }
             const bool rebuild_on_update = (std::getenv("YDM_PCD_REBUILD_ON_MAP_UPDATE") && std::string(std::getenv("YDM_PCD_REBUILD_ON_MAP_UPDATE")) == "1");
             if (rebuild_on_update && mnLastPcdRebuildMapChange != nCurMapChangeIndex)
             {
@@ -4285,6 +4306,7 @@ namespace ORB_SLAM3
                 if ((mCurrentFrame.mTimeStamp - mpLastKeyFrame->mTimeStamp) >= 0.5)
                     c3 = true;
             }
+            // YDM: RGBD temporal condition removed - don't force keyframes when stationary
         }
 
         bool c4 = false;

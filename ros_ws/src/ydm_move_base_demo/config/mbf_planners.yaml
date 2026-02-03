@@ -10,4 +10,69 @@ planners:
 # Default planner (will be used if not specified in goal)
 default_planner: YdmThetaStar
 
-# Planner-specific parameters are loaded in the launch file
+# ============================================
+# YDM Theta* 全局规划器参数
+# ============================================
+YdmThetaStar:
+  # ========================================
+  # 未知空间约束
+  # ========================================
+  # 探索任务需要宽松设置，导航任务可以收紧
+  unknown_ratio_max: 0.80      # 路径中最大未知比例 (0.8 = 80%)
+  max_unk_run: 5.0             # 连续未知区域最大长度 (m)
+  unknown_total_max: 20.0      # 路径总未知长度最大 (m), 0 = 不限制
+
+  # ========================================
+  # 代价阈值
+  # ========================================
+  free_th: 40                  # 自由空间阈值 (costmap值 <= 此值认为自由)
+  lethal_th: 50                # 致命障碍物阈值 (降低以适配指数衰减 costmap)
+  neutral_cost: 50             # 中性代价
+  lethal_cost: 253             # 致命代价上限
+
+  # ========================================
+  # 动态惩罚
+  # ========================================
+  lambda_dyn: 20.0             # 动态障碍物惩罚系数 (降低以避免过度规避)
+
+  # ========================================
+  # 规划性能
+  # ========================================
+  max_planning_time: 5.0       # 最大规划时间 (s)
+  use_dijkstra: false          # 是否使用 Dijkstra (false = A*)
+
+  # ========================================
+  # 路径优化
+  # ========================================
+  allow_unknown: true          # 允许穿越未知区域
+  smooth_path: true            # 启用路径平滑
+  smooth_factor: 0.3           # 平滑系数 (0-1, 越大越平滑但偏离原路径越多)
+
+  # ========================================
+  # 调试选项
+  # ========================================
+  visualize_potential: false   # 可视化势场 (调试用)
+
+# ============================================
+# NavFn 规划器参数 (备用)
+# ============================================
+Navfn:
+  # Planning algorithm
+  allow_unknown: true
+  use_dijkstra: true
+  use_quadratic: true
+
+  # Cost parameters
+  neutral_cost: 50
+  lethal_cost: 253
+
+  # Performance
+  default_tolerance: 0.1
+
+  # Visualization
+  visualize_potential: false
+
+  # Path following
+  planner_window_x: 0.0
+  planner_window_y: 0.0
+  planner_costmap_publish_frequency: 0.0

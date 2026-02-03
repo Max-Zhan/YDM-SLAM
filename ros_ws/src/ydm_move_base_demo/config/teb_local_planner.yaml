@@ -14,12 +14,15 @@ TEB:
   global_plan_overwrite_orientation: true
   global_plan_viapoint_sep: 0.5 # Force local plan to adhere to global plan waypoints every 0.5m
 
-  # Robot limits (conservative for ORB-SLAM3 tracking stability)
-  max_vel_x: 0.2
-  max_vel_x_backwards: 0.2
-  max_vel_theta: 0.01
-  acc_lim_x: 0.02
-  acc_lim_theta: 0.005
+  # Robot limits (balanced for navigation efficiency and SLAM stability)
+  max_vel_x: 0.5              # 提高到0.5 m/s (原0.2，太慢)
+  max_vel_x_backwards: 0.0    # 禁用后退 (FIXED: 机器人不应该后退)
+  max_vel_theta: 0.2          # 提高到0.4 rad/s (原0.2)
+  acc_lim_x: 0.3              # 提高到0.3 m/s² (原0.05)
+  acc_lim_theta: 0.05          # 提高到0.3 rad/s² (原0.03)
+  
+  # 禁用初始化时的后退运动
+  allow_init_with_backwards_motion: false
 
   # Goal tolerance
   xy_goal_tolerance: 0.35

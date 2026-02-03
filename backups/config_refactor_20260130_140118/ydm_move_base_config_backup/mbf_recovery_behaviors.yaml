@@ -1,0 +1,31 @@
+# move_base_flex recovery behaviors configuration
+
+# List of recovery behaviors (executed in order)
+recovery_behaviors:
+  - name: conservative_reset
+    type: clear_costmap_recovery/ClearCostmapRecovery
+  # - name: rotate_recovery
+  #   type: rotate_recovery/RotateRecovery
+  - name: aggressive_reset
+    type: clear_costmap_recovery/ClearCostmapRecovery
+
+# Conservative reset: clear costmap within 3m radius
+conservative_reset:
+  reset_distance: 3.0
+  layer_names: ["obstacle_layer"]
+  affected_maps: 0x03  # Both global and local costmaps
+
+# Rotate recovery: slow rotation to find clear path
+rotate_recovery:
+  sim_granularity: 0.017
+  frequency: 20.0
+  acc_lim_th: 0.05
+  max_rotational_vel: 0.05
+  min_rotational_vel: 0.02
+  yaw_goal_tolerance: 0.1
+
+# Aggressive reset: clear entire costmap
+aggressive_reset:
+  reset_distance: 0.0  # 0 means clear everything
+  layer_names: ["obstacle_layer"]
+  affected_maps: 0x03  # Both global and local costmaps

@@ -25,6 +25,8 @@ int main(int argc, char** argv)
   double max_jump_yaw = 1.0;
   double future_stamp_sec = 0.05;
   double pose_stale_sec = 0.5;
+  bool flatten_z = false;
+  bool flatten_roll_pitch = false;
 
   nh.param<std::string>("map_frame", map_frame, std::string("map"));
   nh.param<std::string>("odom_frame", odom_frame, std::string("odom"));
@@ -36,6 +38,8 @@ int main(int argc, char** argv)
   nh.param<double>("max_jump_yaw", max_jump_yaw, 1.0);
   nh.param<double>("future_stamp_sec", future_stamp_sec, 0.05);
   nh.param<double>("pose_stale_sec", pose_stale_sec, 0.5);
+  nh.param<bool>("flatten_z", flatten_z, false);
+  nh.param<bool>("flatten_roll_pitch", flatten_roll_pitch, false);
 
   tf2_ros::Buffer tf_buffer(ros::Duration(120.0));
   tf2_ros::TransformListener tf_listener(tf_buffer);
@@ -68,6 +72,8 @@ int main(int argc, char** argv)
   ROS_INFO_STREAM("[map_odom_tf_bridge] Publishing TF: " << map_frame << " -> " << odom_frame
                                                          << " using (/ydm/camera_pose as map->camera) and (odom->camera)");
   ROS_INFO_STREAM("[map_odom_tf_bridge] pose_topic=" << pose_topic);
+  ROS_INFO_STREAM("[map_odom_tf_bridge] flatten_z=" << (flatten_z ? "true" : "false")
+                                                    << " flatten_roll_pitch=" << (flatten_roll_pitch ? "true" : "false"));
 
   while (ros::ok()) {
     ros::spinOnce();
@@ -146,7 +152,24 @@ int main(int argc, char** argv)
     tf2::fromMsg(tf_odom_cam.transform, T_odom_cam);
 
     // T_map_odom = T_map_cam * inv(T_odom_cam)
-    const tf2::Transform T_map_odom = T_map_cam * T_odom_cam.inverse();
+    const tf2::Transform T_map_odom_raw = T_map_cam * T_odom_cam.inverse();
+
+    // Optional: flatten map->odom for 2D navigation (remove z / roll / pitch).
+    tf2::Transform T_map_odom = T_map_odom_raw;
+    if (flatten_z)
+    {
+      tf2::Vector3 origin = T_map_odom.getOrigin();
+      origin.setZ(0.0);
+      T_map_odom.setOrigin(origin);
+    }
+    if (flatten_roll_pitch)
+    {
+      const double yaw = tf2::getYaw(T_map_odom.getRotation());
+      tf2::Quaternion q;
+      q.setRPY(0.0, 0.0, yaw);
+      q.normalize();
+      T_map_odom.setRotation(q);
+    }
 
     if (enable_jump_filter && has_last_out)
     {

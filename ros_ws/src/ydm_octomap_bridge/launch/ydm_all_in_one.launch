@@ -22,6 +22,9 @@
   <arg name="enable_static_map_to_odom_tf" default="false" />
   <arg name="enable_static_base_to_camera_tf" default="false" />
   <arg name="enable_map_odom_bridge" default="true" />
+  <!-- For 2D navigation: flatten map->odom (z=0 and yaw-only) -->
+  <arg name="map_odom_flatten_z" default="true" />
+  <arg name="map_odom_flatten_roll_pitch" default="true" />
   <arg name="enable_dynprob_grid_mapper" default="true" />
   <arg name="enable_frontier_explorer" default="true" />
   <arg name="enable_teb_fail_monitor" default="false" />
@@ -89,6 +92,8 @@
         <param name="camera_frame" value="$(arg camera_frame)" />
         <param name="pose_topic" value="/ydm/camera_pose" />
         <param name="rate_hz" value="30.0" />
+        <param name="flatten_z" value="$(arg map_odom_flatten_z)" />
+        <param name="flatten_roll_pitch" value="$(arg map_odom_flatten_roll_pitch)" />
         <param name="enable_jump_filter" value="true" />
         <param name="max_jump_trans" value="1.0" />
         <param name="max_jump_yaw" value="1.0" />
@@ -148,6 +153,15 @@
       <param name="inflation_cost_lethal" value="100" />
 
       <param name="update_rate_hz" value="5.0" />
+      <!-- Strict time sync + rotation gating (anti-smearing) -->
+      <param name="strict_time_sync" value="true" />
+      <param name="max_time_skew" value="0.05" />
+      <param name="max_yaw_rate" value="0.8" />
+      <!-- Fixed sensor extrinsic correction (RPY in radians) -->
+      <param name="enable_extrinsic_correction" value="true" />
+      <param name="sensor_rpy_roll" value="-1.5707963" />
+      <param name="sensor_rpy_pitch" value="0.0" />
+      <param name="sensor_rpy_yaw" value="-1.5707963" />
       <param name="max_range" value="$(arg octomap_max_range)" />
     </node>
   </group>

@@ -2,17 +2,56 @@
   <!-- Build a 3D OctoMap directly from YDM-SLAM PointCloud2 topics -->
 
   <arg name="frame_id" default="map" />
-  <arg name="resolution" default="0.10" />
-  <arg name="cloud_in" default="/ydm/static_cloud_cam" />
+  <arg name="resolution" default="0.15" />
+  <!-- Prefer *_cloud_map for z-up height filtering (floor removal). -->
+  <arg name="cloud_in" default="/ydm/static_cloud_map" />
+
+  <!-- VoxelGrid pre-filtering (reduce noise from pose jumps) -->
+  <arg name="enable_voxel_filter" default="true" />
+  <arg name="voxel_leaf_size" default="0.20" />
+  <arg name="filtered_cloud_topic" default="/ydm/static_cloud_filtered" />
 
   <!-- Performance / quality knobs (match common blog setups) -->
   <arg name="max_range" default="5.0" />
+  <arg name="raycast_range" default="8.0" />
   <arg name="latch" default="false" />
   <arg name="filter_speckles" default="true" />
+  <arg name="compress_map" default="true" />
+
+  <!-- Sensor model (occupancy update probabilities) -->
+  <arg name="prob_hit" default="0.70" />
+  <arg name="prob_miss" default="0.40" />
+  <arg name="clamping_min" default="0.12" />
+  <arg name="clamping_max" default="0.97" />
+
+  <!-- Projected 2D occupancy grid relay (reuse legacy costmap topic names) -->
+  <arg name="enable_costmap_relay" default="true" />
+  <arg name="projected_map_topic" default="/projected_map" />
+  <arg name="costmap_global_topic" default="/ydm/global_costmap_inflated" />
+  <arg name="costmap_local_topic" default="/ydm/local_costmap_inflated" />
+  <arg name="enable_static_relay" default="true" />
+  <arg name="global_static_topic" default="/ydm/global_static" />
+
+  <!-- Height filtering parameters (can override from height_filter.yaml) -->
+  <arg name="pointcloud_min_z" default="0.05" />
+  <arg name="pointcloud_max_z" default="2.0" />
+
+  <!-- 2D projected map height bounds (only voxels within this z-range contribute) -->
+  <arg name="occupancy_min_z" default="0.05" />
+  <arg name="occupancy_max_z" default="1.0" />
+
+  <!-- VoxelGrid pre-filter (reduce pose jump artifacts) -->
+  <group if="$(arg enable_voxel_filter)">
+    <node pkg="ydm_octomap_bridge" type="voxel_filter_node" name="voxel_filter" output="screen">
+      <param name="input_cloud" value="$(arg cloud_in)" />
+      <param name="output_cloud" value="$(arg filtered_cloud_topic)" />
+      <param name="leaf_size" value="$(arg voxel_leaf_size)" />
+    </node>
+  </group>
 
   <node pkg="octomap_server" type="octomap_server_node" name="octomap_server" output="screen">
-    <!-- octomap_server subscribes to the relative topic name 'cloud_in' -->
-    <remap from="cloud_in" to="$(arg cloud_in)" />
+    <!-- octomap_server subscribes to filtered cloud if enabled, raw cloud otherwise -->
+    <remap from="cloud_in" to="$(eval filtered_cloud_topic if enable_voxel_filter else cloud_in)" />
 
     <!-- Global frame to publish the map in. Must match RViz Fixed Frame. -->
     <param name="frame_id" value="$(arg frame_id)" />
@@ -23,18 +62,48 @@
     <!-- Limit insertion range to reduce noise (set -1 for unlimited). -->
     <param name="sensor_model/max_range" value="$(arg max_range)" />
 
+    <!-- Raycast range for free space clearing (should be <= max_range) -->
+    <param name="raycast_range" value="$(arg raycast_range)" />
+
+    <!-- Occupancy update model -->
+    <param name="sensor_model/hit" value="$(arg prob_hit)" />
+    <param name="sensor_model/miss" value="$(arg prob_miss)" />
+    <param name="sensor_model/min" value="$(arg clamping_min)" />
+    <param name="sensor_model/max" value="$(arg clamping_max)" />
+
     <!-- For streaming maps, keep this false for better performance. -->
     <param name="latch" value="$(arg latch)" />
 
     <!-- Drop single-voxel speckles (helps with tiny leaked edge points). -->
     <param name="filter_speckles" value="$(arg filter_speckles)" />
 
+    <!-- Compress tree to remove isolated voxels and reduce map noise -->
+    <param name="compress_map" value="$(arg compress_map)" />
+
     <!-- Publish a 2D projected occupancy grid for planners -->
     <param name="publish_2d_map" value="true" />
 
     <!-- Height filtering to remove ground and ceiling (in map frame, z-up) -->
     <!-- TurtleBot3 camera ~0.2m above ground, filter z < 0.05m (ground) and z > 2.0m (ceiling) -->
-    <param name="pointcloud_min_z" value="0.05" />
-    <param name="pointcloud_max_z" value="2.0" />
+    <!-- 调整说明: 修改 config/height_filter.yaml 然后重启此节点 -->
+    <param name="pointcloud_min_z" value="$(arg pointcloud_min_z)" />
+    <param name="pointcloud_max_z" value="$(arg pointcloud_max_z)" />
+
+    <!-- Projected 2D map height bounds (z in map frame) -->
+    <param name="occupancy_min_z" value="$(arg occupancy_min_z)" />
+    <param name="occupancy_max_z" value="$(arg occupancy_max_z)" />
   </node>
+
+  <!-- Relay OctoMap projected map to both global and local costmap topics -->
+  <group if="$(arg enable_costmap_relay)">
+    <node pkg="topic_tools" type="relay" name="projected_map_to_global_costmap"
+          args="$(arg projected_map_topic) $(arg costmap_global_topic)" />
+    <node pkg="topic_tools" type="relay" name="projected_map_to_local_costmap"
+          args="$(arg projected_map_topic) $(arg costmap_local_topic)" />
+  </group>
+
+  <group if="$(arg enable_static_relay)">
+    <node pkg="topic_tools" type="relay" name="projected_map_to_global_static"
+          args="$(arg projected_map_topic) $(arg global_static_topic)" />
+  </group>
 </launch>

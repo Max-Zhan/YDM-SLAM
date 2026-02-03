@@ -2,6 +2,7 @@
   <!--
     move_base_flex launch file for YDM-SLAM navigation
     Compatible with existing YDM costmap infrastructure
+    Now with centralized configuration in YAML files
   -->
 
   <arg name="cmd_vel_topic" default="/cmd_vel" />
@@ -10,18 +11,9 @@
   <arg name="robot_base_frame" default="base_footprint" />
   <arg name="use_ydm_inflated" default="true" />
   <arg name="use_teb" default="false" />
-  <arg name="use_ydm_global_planner" default="true" />
   <arg name="global_costmap_topic" default="/ydm/global_costmap_inflated" />
   <arg name="local_costmap_topic" default="/ydm/local_costmap_inflated" />
   <arg name="robot_radius" default="0.30" />
-
-  <!-- ThetaStar planner parameters (can be overridden from run_gazebo_turtlebot.sh) -->
-  <arg name="thetastar_unknown_ratio_max" default="0.80" />
-  <arg name="thetastar_max_unk_run" default="5.0" />
-  <arg name="thetastar_unknown_total_max" default="20.0" />
-  <arg name="thetastar_free_th" default="40" />
-  <arg name="thetastar_lethal_th" default="50" />
-  <arg name="thetastar_lambda_dyn" default="20.0" />
 
   <!-- Load all parameters into the move_base_flex namespace (groups cannot be inside nodes) -->
   <group ns="move_base_flex">
@@ -68,7 +60,7 @@
       </rosparam>
     </group>
 
-    <!-- Planner configuration -->
+    <!-- Planner configuration (now centralized in mbf_planners.yaml) -->
     <rosparam file="$(find ydm_move_base_demo)/config/mbf_planners.yaml" command="load" subst_value="true" />
 
     <!-- Controller configuration -->
@@ -93,66 +85,6 @@
 
     <!-- Recovery behaviors -->
     <rosparam file="$(find ydm_move_base_demo)/config/mbf_recovery_behaviors.yaml" command="load" />
-
-    <!-- YDM Theta* planner parameters -->
-    <group if="$(arg use_ydm_global_planner)">
-      <param name="default_planner" value="YdmThetaStar" />
-
-      <rosparam ns="YdmThetaStar" subst_value="true">
-        # Unknown space handling (passed from shell)
-        unknown_ratio_max: $(arg thetastar_unknown_ratio_max)
-        max_unk_run: $(arg thetastar_max_unk_run)
-        unknown_total_max: $(arg thetastar_unknown_total_max)
-
-        # Cost thresholds (passed from shell)
-        free_th: $(arg thetastar_free_th)
-        lethal_th: $(arg thetastar_lethal_th)
-        lambda_dyn: $(arg thetastar_lambda_dyn)
-
-        # Planning performance
-        max_planning_time: 5.0
-        use_dijkstra: false
-
-        # Path optimization
-        allow_unknown: true
-        neutral_cost: 50
-        lethal_cost: 253
-
-        # Smoothing parameters
-        smooth_path: true
-        smooth_factor: 0.3
-
-        # Debug options
-        visualize_potential: false
-      </rosparam>
-    </group>
-
-    <!-- NavFn planner parameters -->
-    <group unless="$(arg use_ydm_global_planner)">
-      <param name="default_planner" value="Navfn" />
-
-      <rosparam ns="Navfn">
-        # Planning algorithm
-        allow_unknown: true
-        use_dijkstra: true
-        use_quadratic: true
-
-        # Cost parameters
-        neutral_cost: 50
-        lethal_cost: 253
-
-        # Performance
-        default_tolerance: 0.1
-
-        # Visualization
-        visualize_potential: false
-
-        # Path following
-        planner_window_x: 0.0
-        planner_window_y: 0.0
-        planner_costmap_publish_frequency: 0.0
-      </rosparam>
-    </group>
 
     <!-- Frame configuration -->
     <param name="global_costmap/global_frame" value="$(arg global_frame)" />

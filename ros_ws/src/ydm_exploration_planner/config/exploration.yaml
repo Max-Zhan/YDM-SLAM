@@ -1,0 +1,109 @@
+# ==================================================
+# YDM 前沿探索规划器配置
+# ==================================================
+# 本配置包含角度平滑优化，解决大幅旋转导致SLAM跟踪丢失问题
+# 四层防护: Stance优先前方 + 强化角度惩罚 + 路径平滑 + 切换约束
+# ==================================================
+
+# 话题订阅
+global_costmap_topic: /ydm/global_costmap_inflated   # 全局代价地图话题（用于路径/碰撞检查）
+global_static_topic: /ydm/global_static              # 静态栅格地图话题（前沿检测/未知区域）
+global_dyn_topic: /ydm/global_dyn                    # 动态概率栅格话题（动态风险评估）
+map_frame: map                                       # 全局地图坐标系
+base_frame: base_footprint                           # 机器人基座坐标系
+
+# 探索决策频率
+publish_rate_hz: 1.0                                 # 目标/路径发布频率（Hz）
+
+# TEB 失败监控
+teb_fail_topic: /ydm/teb_fail_count                  # TEB 失败计数话题
+fail_count_threshold: 10                             # 触发重新规划/切换的失败次数阈值
+enable_teb_fail_monitor: false                       # 是否启用TEB失败监控逻辑
+
+# 路径规划器选择
+planner_type: thetastar                              # 规划器类型：thetastar/rrtstar/move_base
+publish_move_base_goal: true                         # 是否向move_base发布目标
+move_base_goal_topic: /move_base_simple/goal         # move_base接收目标的话题
+
+# 前沿检测参数
+free_th: 25                                          # 栅格被视为“自由”的阈值
+lethal_th: 90                                        # 栅格被视为“致命障碍”的阈值
+min_cluster_cells: 15                                 # 前沿聚类最小单元数（过小视为噪声）
+
+# 观测姿态计算 (Stance Detection)
+r_min: 0.3                                           # 观测点距前沿的最小半径
+r_max: 2.0                                           # 观测点距前沿的最大半径
+r_step: 0.1                                          # 半径搜索步长
+stance_angle_step_deg: 15.0                          # 观测姿态角度搜索步长（度）
+
+# 动态障碍物检查
+dyn_block_th: 0.65                                   # 动态概率阈值（高于则视为动态阻挡）
+goal_dyn_check_radius: 0.75                          # 目标点动态检查半径（米）
+
+# RRT* 路径规划
+rrt_max_iterations: 3000                             # RRT* 最大迭代次数
+rrt_goal_bias: 0.12                                  # 采样命中目标的概率
+rrt_step_size: 0.8                                   # 树扩展步长（米）
+rrt_goal_reach_dist: 0.5                             # 认为到达目标的距离阈值（米）
+
+# Theta* 路径规划
+max_path_length: 30.0                                # 路径最大长度（米），超过则拒绝
+unknown_ratio_max: 0.75                              # 路径中未知区域最大比例
+max_unk_run: 3.0                                     # 允许连续未知区域最大长度（米）
+unknown_total_max: 0.0                               # 路径中未知区域总长度上限（0=不限制）
+
+# 粗筛参数
+r_gain: 3.0                                          # 粗略信息增益权重（用于排序）
+top_k: 4                                             # 进入精细规划的候选数量
+
+# 信息增益 (IG) 精细评估
+r_ig: 4.5                                            # IG射线长度（米）
+ig_angle_step_deg: 5.0                               # IG射线角度步长（度）
+
+# 目标队列管理
+queue_size: 6                                        # 目标队列容量
+queue_refresh_interval: 20.0                         # 队列强制刷新周期（秒）
+queue_refresh_frontier_ratio: 0.30                   # 前沿变化率超过该值触发刷新
+
+# 区域优先探索
+enable_region_priority: true                         # 是否启用区域优先策略
+region_radius: 5.0                                   # 区域半径（米）
+region_completion_threshold: 0.8                     # 区域完成阈值（0-1）
+region_switch_penalty: 1.5                           # 切换区域惩罚系数
+min_remaining_tour_ratio: 0.3                        # 队列剩余比例低于该值触发重排
+
+# TSP 排序
+enable_tsp_ordering: true                            # 是否启用TSP贪心排序
+tsp_max_clusters: 8                                  # 参与TSP排序的最大cluster数
+
+# 相关性衰减
+enable_correlation_decay: false                      # 是否启用相关性衰减
+correlation_decay_radius: 3.0                        # 衰减半径（米）
+correlation_decay_factor: 0.3                        # 衰减强度（0-1）
+
+# ==================================================
+# 角度平滑优化参数 (保护SLAM)
+# ==================================================
+lambda_dyn: 50.0                                    # 动态风险惩罚系数
+lambda_unk: 2.0                                     # 未知区域惩罚系数
+lambda_heading: 60.0                                # 朝向惩罚系数（越大越不愿大转向）
+lambda_dist: 30.0                                   # 距离惩罚系数（倾向更短路径）
+
+# 新增: 角度约束参数
+max_yaw_change: 1.57                               # 最大允许角度变化（rad）
+yaw_change_penalty_factor: 150.0                   # 超限角度惩罚系数
+
+# 新增: 路径平滑参数
+enable_path_smoothing: true                        # 是否启用路径平滑
+path_smooth_iterations: 5                          # 平滑迭代次数
+
+# 冷却机制
+cooldown_duration: 3.0                             # 目标完成后的冷却时间（秒）
+lock_duration: 15.0                                 # 目标锁定时间（秒）
+
+# 目标达到判定
+goal_reach_dist: 0.3                                # 目标判定距离阈值（米）
+goal_reach_angle: 0.25                              # 目标判定角度阈值（rad）
+
+# 诊断输出
+verbose: true                                       # 是否输出详细诊断日志

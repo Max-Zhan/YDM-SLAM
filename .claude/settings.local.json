@@ -10,7 +10,11 @@
       "Bash(rosparam get:*)",
       "Bash(timeout 3 rostopic hz:*)",
       "Bash(rostopic info:*)",
-      "Bash(rostopic echo:*)"
+      "Bash(rostopic echo:*)",
+      "Bash(timeout 10 rostopic bw:*)",
+      "Bash(rostopic hz:*)",
+      "Bash(timeout 3 head:*)",
+      "Bash(source:*)"
     ]
   }
 }

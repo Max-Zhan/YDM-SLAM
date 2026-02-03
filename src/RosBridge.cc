@@ -8,6 +8,7 @@
 #include <pcl_conversions/pcl_conversions.h>
 
 #include <geometry_msgs/TransformStamped.h>
+#include <std_msgs/Empty.h>
 
 namespace ORB_SLAM3 {
 
@@ -53,6 +54,7 @@ void RosBridge::EnsureInit() {
     pub_static_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_map", 1, true);
     pub_dynamic_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud_map", 1, true);
     pub_pose_ = nh_->advertise<geometry_msgs::PoseStamped>("/ydm/camera_pose", 1);
+    pub_map_reset_ = nh_->advertise<std_msgs::Empty>("/ydm/map_reset", 1, false);
 
     StartTfKeepalive();
     StartMapKeepalive();
@@ -367,6 +369,13 @@ void RosBridge::PublishMapCloud(
         msgd.header.frame_id = frame_id_map_;
         pub_dynamic_map_.publish(msgd);
     }
+}
+
+void RosBridge::PublishMapReset() {
+    EnsureInit();
+    if (!IsReady()) return;
+    std_msgs::Empty msg;
+    pub_map_reset_.publish(msg);
 }
 
 void RosBridge::PublishPose(const Sophus::SE3f& Twc_orb, double timestamp_sec) {

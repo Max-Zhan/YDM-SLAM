@@ -44,3 +44,10 @@ add_executable(dynprob_grid_mapper src/dynprob_grid_mapper.cpp)
 target_link_libraries(dynprob_grid_mapper
   ${catkin_LIBRARIES}
 )
+
+add_executable(voxel_filter_node src/voxel_filter_node.cpp)
+
+target_link_libraries(voxel_filter_node
+  ${catkin_LIBRARIES}
+  ${PCL_LIBRARIES}
+)

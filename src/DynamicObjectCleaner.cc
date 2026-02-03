@@ -901,6 +901,17 @@ bool DynamicObjectCleaner::RefineMotionWithFlowPeeling(
 
 bool DynamicObjectCleaner::EnsureFlowNetLoaded()
 {
+    if (const char* env = std::getenv("YDM_DISABLE_FLOWNET"))
+    {
+        if (std::string(env) == "1")
+        {
+            if (mFlowNetLoaded)
+                std::cout << "[YDM] FlowNet disabled by YDM_DISABLE_FLOWNET=1" << std::endl;
+            mFlowNetLoaded = false;
+            return false;
+        }
+    }
+
     if (mFlowNetLoaded && mFlowNet.IsLoaded())
         return true;
 

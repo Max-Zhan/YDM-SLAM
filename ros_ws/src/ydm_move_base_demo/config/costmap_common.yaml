@@ -7,7 +7,7 @@ raytrace_range: 8.0
 robot_radius: 0.30
 
 inflation_layer:
-  inflation_radius: 0.55
+  inflation_radius: 0.30
   cost_scaling_factor: 5.0
 
 # 3D obstacle representation
@@ -41,7 +41,7 @@ voxel_layer:
     clearing: true
     obstacle_range: 4.0
     raytrace_range: 6.0
-    observation_persistence: 10.0  # Keep observations for 10 seconds (keyframes are infrequent)
+    observation_persistence: 2.0  # Reduced from 10s to 2s - faster clearing of SLAM drift artifacts
     min_obstacle_height: 0.3
     max_obstacle_height: 2.0
 
@@ -52,7 +52,7 @@ voxel_layer:
     clearing: true
     obstacle_range: 0.0
     raytrace_range: 6.0
-    observation_persistence: 10.0  # Keep clearing observations for 10 seconds
+    observation_persistence: 1.0  # Reduced from 10s to 1s - aggressive clearing
     min_obstacle_height: 0.1
     max_obstacle_height: 2.0
 

@@ -1,0 +1,13 @@
+# move_base_flex planners configuration
+
+# List of available planners
+planners:
+  - name: YdmThetaStar
+    type: ydm_exploration_planner/YdmThetaStarPlanner
+  - name: Navfn
+    type: navfn/NavfnROS
+
+# Default planner (will be used if not specified in goal)
+default_planner: YdmThetaStar
+
+# Planner-specific parameters are loaded in the launch file

@@ -209,10 +209,7 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
     }
     float freeRange = maxDepth;
     if (const char* e = std::getenv("YDM_FREE_CLOUD_RANGE")) { try { freeRange = std::stof(std::string(e)); } catch(...) {} }
-    float freeMargin = 0.5f;
-    if (const char* e = std::getenv("YDM_FREE_CLOUD_MARGIN")) { try { freeMargin = std::stof(std::string(e)); } catch(...) {} }
     if (freeRange <= 0.0f) freeRange = maxDepth;
-    const float freeZ = std::max(minDepth, freeRange - freeMargin);
 
     // Dynamic mask filter toggle (default on)
     bool filterDynamic = true;
@@ -331,15 +328,32 @@ void PointCloudMapping::generatePointCloud(KeyFrame *kf)
             }
             const bool depth_valid = std::isfinite(d) && d >= minDepth && d <= maxDepth;
 
-            // 生成 free-space 点：无效深度或动态像素
-            if ((!depth_valid || isDynamic) && (m % freeStride == 0) && (n % freeStride == 0))
+            // 生成 free-space 点用于 OctoMap clearing
+            // 两种情况：
+            // 1. 无效深度：在 freeRange (max_range) 处生成点，raycast 整条射线为 free
+            // 2. 动态物体：在实际深度处生成点，清除该具体位置
+            if ((m % freeStride == 0) && (n % freeStride == 0))
             {
-                pcl::PointXYZRGBA pf;
-                pf.z = freeZ;
-                pf.x = (n - kf->cx) * pf.z / kf->fx;
-                pf.y = (m - kf->cy) * pf.z / kf->fy;
-                pf.r = 0; pf.g = 0; pf.b = 0; pf.a = 255;
-                pPointCloudFree->points.push_back(pf);
+                if (!depth_valid)
+                {
+                    // 无效深度：射线末端在 max_range
+                    pcl::PointXYZRGBA pf;
+                    pf.z = freeRange;
+                    pf.x = (n - kf->cx) * pf.z / kf->fx;
+                    pf.y = (m - kf->cy) * pf.z / kf->fy;
+                    pf.r = 0; pf.g = 0; pf.b = 0; pf.a = 255;
+                    pPointCloudFree->points.push_back(pf);
+                }
+                else if (isDynamic)
+                {
+                    // 动态物体：在实际深度处生成点，清除该位置
+                    pcl::PointXYZRGBA pf;
+                    pf.z = d;
+                    pf.x = (n - kf->cx) * pf.z / kf->fx;
+                    pf.y = (m - kf->cy) * pf.z / kf->fy;
+                    pf.r = 0; pf.g = 0; pf.b = 0; pf.a = 255;
+                    pPointCloudFree->points.push_back(pf);
+                }
             }
 
             // 过滤无效深度值
@@ -759,6 +773,13 @@ void PointCloudMapping::updatecloud(Map &curMap)
         std::unique_lock<std::mutex> lck(mMutexGlobalMap);
         globalMap = tmpGlobalMap;
     }
+
+#ifdef YDM_WITH_ROS
+    if (globalMap && !globalMap->empty())
+    {
+        ORB_SLAM3::RosBridge::Instance().PublishMapCloud(*globalMap, nullptr, 0.0);
+    }
+#endif
     
     mabIsUpdating = false;
 }

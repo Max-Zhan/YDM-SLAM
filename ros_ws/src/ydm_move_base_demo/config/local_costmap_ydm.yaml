@@ -8,17 +8,23 @@ local_costmap:
   transform_tolerance: 0.4
 
   rolling_window: true
-  width: 20.0
-  height: 20.0
+  width: 2.0
+  height: 2.0
   resolution: 0.05
   track_unknown_space: false
 
   plugins:
     - {name: static_layer, type: "costmap_2d::StaticLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}
 
   static_layer:
     map_topic: /ydm/local_costmap_inflated
-    subscribe_to_updates: true
+    subscribe_to_updates: false
     track_unknown_space: false
     unknown_cost_value: 0
     lethal_cost_threshold: 100
+
+  inflation_layer:
+    enabled: true
+    inflation_radius: 0.30
+    cost_scaling_factor: 2.5

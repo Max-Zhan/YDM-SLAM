@@ -43,6 +43,6 @@ echo "🚀 Launching Gazebo..."
 roslaunch aws_robomaker_small_house_world small_house_turtlebot_realsense.launch \
     x_pos:=0.0 \
     y_pos:=0.0 \
-    z_pos:=0.01 \
+    z_pos:=0.08 \
     yaw:=0.0 \
     gui:=true
