@@ -103,7 +103,9 @@ ROBOT_RADIUS="${ROBOT_RADIUS:-0.40}"
 # TurtleBot3 Burger: 机器人高度 ~0.19m, 相机高度 0.30m
 OCTOMAP_MIN_Z="${OCTOMAP_MIN_Z:-0.05}"    # OctoMap 最小高度（可视化用）
 OCTOMAP_MAX_Z="${OCTOMAP_MAX_Z:-2.5}"     # OctoMap 最大高度（可视化用）
-OCTOMAP_OCC_MIN_Z="${OCTOMAP_OCC_MIN_Z:-0.05}"  # OctoMap->2D 投影最小高度
+# NOTE: occupancy_min_z filters 2D projection (in map frame, z-up)
+# Set higher (0.10) to reliably exclude floor even with sensor noise
+OCTOMAP_OCC_MIN_Z="${OCTOMAP_OCC_MIN_Z:-0.10}"  # OctoMap->2D 投影最小高度
 OCTOMAP_OCC_MAX_Z="${OCTOMAP_OCC_MAX_Z:-1.0}"   # OctoMap->2D 投影最大高度
 OCTOMAP_PROB_HIT="${OCTOMAP_PROB_HIT:-0.70}"
 OCTOMAP_PROB_MISS="${OCTOMAP_PROB_MISS:-0.40}"
@@ -274,10 +276,13 @@ echo "========================================="
 # 3.1 TF 桥接（如果启用）
 if [ "$ENABLE_TF_BRIDGE" = "1" ]; then
     echo "启动 TF 桥接 (map->odom)..."
+    # For Gazebo simulation: use_identity=true makes map==odom (no SLAM drift issues)
+    # This ensures costmap and robot position always match in Gazebo
     roslaunch ydm_octomap_bridge tf_bridge.launch \
         map_frame:="${FRAME_ID}" \
         odom_frame:="${ODOM_FRAME}" \
-        camera_frame:="${YDM_ROS_CAMERA_FRAME}" &
+        camera_frame:="${YDM_ROS_CAMERA_FRAME}" \
+        use_identity:=true &
     BG_PIDS+=($!)
     sleep 1
 fi
@@ -285,10 +290,17 @@ fi
 # 3.2 OctoMap（如果启用）
 if [ "$ENABLE_OCTOMAP" = "1" ]; then
     echo "启动 OctoMap Server (with VoxelGrid pre-filter)..."
+    # For Gazebo with use_identity: use static_cloud_cam (camera frame) 
+    # OctoMap will transform via TF chain: map(==odom)->base_footprint->camera
+    # This avoids SLAM map origin misalignment issues
+    #
+    # IMPORTANT: pointcloud_min_z/max_z filter in SENSOR frame (camera optical: z=forward)
+    # So we disable sensor-frame z-filter and rely on occupancy_min_z/max_z (in map frame)
+    # for 2D projection floor removal.
     roslaunch ydm_octomap_bridge octomap_from_ydm.launch \
         frame_id:="${FRAME_ID}" \
         resolution:=0.20 \
-        cloud_in:=/ydm/static_cloud_map \
+        cloud_in:=/ydm/static_cloud_cam \
         max_range:=8.0 \
         raycast_range:=8.0 \
         enable_voxel_filter:=true \
@@ -299,8 +311,8 @@ if [ "$ENABLE_OCTOMAP" = "1" ]; then
         prob_miss:="${OCTOMAP_PROB_MISS}" \
         clamping_min:="${OCTOMAP_CLAMP_MIN}" \
         clamping_max:="${OCTOMAP_CLAMP_MAX}" \
-        pointcloud_min_z:="${OCTOMAP_MIN_Z}" \
-        pointcloud_max_z:="${OCTOMAP_MAX_Z}" \
+        pointcloud_min_z:=-100.0 \
+        pointcloud_max_z:=100.0 \
         occupancy_min_z:="${OCTOMAP_OCC_MIN_Z}" \
         occupancy_max_z:="${OCTOMAP_OCC_MAX_Z}" \
         enable_costmap_relay:="$(_bool "$USE_OCTOMAP_COSTMAP")" \

@@ -43,8 +43,10 @@ void RosBridge::EnsureInit() {
 
     frame_id_map_ = "map";
     frame_id_camera_ = "camera";
+    frame_id_base_link_ = "base_link";
     if (const char* e = std::getenv("YDM_ROS_FRAME_ID")) frame_id_map_ = std::string(e);
     if (const char* e = std::getenv("YDM_ROS_CAMERA_FRAME")) frame_id_camera_ = std::string(e);
+    if (const char* e = std::getenv("YDM_ROS_BASE_LINK_FRAME")) frame_id_base_link_ = std::string(e);
 
     // Latch point clouds so late subscribers can still get the last frame.
     pub_static_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_cam", 1, true);
@@ -54,6 +56,7 @@ void RosBridge::EnsureInit() {
     pub_static_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/static_cloud_map", 1, true);
     pub_dynamic_map_ = nh_->advertise<sensor_msgs::PointCloud2>("/ydm/dynamic_cloud_map", 1, true);
     pub_pose_ = nh_->advertise<geometry_msgs::PoseStamped>("/ydm/camera_pose", 1);
+    pub_odom_ = nh_->advertise<nav_msgs::Odometry>("/ydm/odom", 1);
     pub_map_reset_ = nh_->advertise<std_msgs::Empty>("/ydm/map_reset", 1, false);
 
     StartTfKeepalive();
@@ -96,7 +99,11 @@ Eigen::Matrix3f RosBridge::R_orb_to_ros() {
         R << 0.f, 0.f, 1.f,
             -1.f, 0.f, 0.f,
              0.f,-1.f, 0.f;
-        std::cout << "[RosBridge] Using CAMERA_OPTICAL transform (explicit)" << std::endl;
+        static bool first_call_opt = true;
+        if (first_call_opt) {
+            std::cout << "[RosBridge] Using CAMERA_OPTICAL transform (explicit)" << std::endl;
+            first_call_opt = false;
+        }
     }
     else {
         // 默认：标准OpenCV → ROS转换
@@ -174,6 +181,23 @@ void RosBridge::PublishTF(const Sophus::SE3f& Twc_orb, const ros::Time& stamp) {
     pose.pose.position.z = tfm.transform.translation.z;
     pose.pose.orientation = tfm.transform.rotation;
     pub_pose_.publish(pose);
+
+    // Publish Odometry message for mapping node.
+    // IMPORTANT: pose is map->camera, so child_frame_id must be camera frame.
+    // Downstream nodes may convert camera->base_link using TF.
+    nav_msgs::Odometry odom;
+    odom.header.stamp = stamp;
+    odom.header.frame_id = frame_id_map_;
+    odom.child_frame_id = frame_id_camera_;
+    odom.pose.pose = pose.pose;
+    // Twist is unknown from visual SLAM, leave as zero
+    odom.twist.twist.linear.x = 0.0;
+    odom.twist.twist.linear.y = 0.0;
+    odom.twist.twist.linear.z = 0.0;
+    odom.twist.twist.angular.x = 0.0;
+    odom.twist.twist.angular.y = 0.0;
+    odom.twist.twist.angular.z = 0.0;
+    pub_odom_.publish(odom);
 }
 
 void RosBridge::StartTfKeepalive() {

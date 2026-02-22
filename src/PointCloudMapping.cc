@@ -579,16 +579,12 @@ void PointCloudMapping::viewer()
                     pKF->GetPoseInverse(),
                     stamp_sec);
 
-                // Optional: map-frame clouds for RViz.
-                pcl::PointCloud<pcl::PointXYZRGBA>* dyn_map = nullptr;
-                pcl::PointCloud<pcl::PointXYZRGBA>::Ptr pd_map;
-                if(pKF->mptrPointCloudDynamic && !pKF->mptrPointCloudDynamic->empty())
-                {
-                    pd_map.reset(new pcl::PointCloud<pcl::PointXYZRGBA>);
-                    pcl::transformPointCloud(*(pKF->mptrPointCloudDynamic), *pd_map, Twc_f);
-                    dyn_map = pd_map.get();
-                }
-                ORB_SLAM3::RosBridge::Instance().PublishMapCloud(*p, dyn_map, stamp_sec);
+                // NOTE: Do NOT publish single-KF cloud to /ydm/static_cloud_map here!
+                // Publishing per-KF tiny clouds to the same topic as accumulated clouds
+                // causes a race condition: the MapKeepalive thread re-publishes this tiny
+                // cloud at 10Hz while updatecloud() is rebuilding. Downstream OctoMap
+                // then rebuilds from the tiny cloud, effectively wiping the map.
+                // Only updatecloud() and global_snapshot should publish to static_cloud_map.
             }
             else
             {

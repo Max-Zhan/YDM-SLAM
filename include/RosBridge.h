@@ -11,6 +11,7 @@
 #include <ros/ros.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <geometry_msgs/PoseStamped.h>
+#include <nav_msgs/Odometry.h>
 #include <std_msgs/Empty.h>
 #include <tf2_ros/transform_broadcaster.h>
 
@@ -86,12 +87,14 @@ private:
     ros::Publisher pub_static_map_;
     ros::Publisher pub_dynamic_map_;
     ros::Publisher pub_pose_;
+    ros::Publisher pub_odom_;
     ros::Publisher pub_map_reset_;
 
     tf2_ros::TransformBroadcaster tf_br_;
 
     std::string frame_id_map_;
     std::string frame_id_camera_;
+    std::string frame_id_base_link_;
 
     std::atomic<bool> tf_keepalive_running_{false};
     std::thread tf_keepalive_thread_;

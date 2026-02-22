@@ -20,6 +20,8 @@
   <!-- For 2D navigation: force z=0 and remove roll/pitch in map->odom -->
   <arg name="flatten_z" default="true" />
   <arg name="flatten_roll_pitch" default="true" />
+  <!-- For Gazebo simulation: publish identity map->odom (map==odom) -->
+  <arg name="use_identity" default="false" />
 
   <node pkg="ydm_octomap_bridge" type="map_odom_tf_bridge" name="map_odom_tf_bridge" output="screen">
     <param name="map_frame" value="$(arg map_frame)" />
@@ -30,6 +32,7 @@
 
     <param name="flatten_z" value="$(arg flatten_z)" />
     <param name="flatten_roll_pitch" value="$(arg flatten_roll_pitch)" />
+    <param name="use_identity" value="$(arg use_identity)" />
 
     <!-- Jump filter to prevent sudden large transforms -->
     <param name="enable_jump_filter" value="true" />

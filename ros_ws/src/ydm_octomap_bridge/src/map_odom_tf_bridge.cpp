@@ -27,6 +27,7 @@ int main(int argc, char** argv)
   double pose_stale_sec = 0.5;
   bool flatten_z = false;
   bool flatten_roll_pitch = false;
+  bool use_identity = false;  // For Gazebo simulation: publish identity map->odom
 
   nh.param<std::string>("map_frame", map_frame, std::string("map"));
   nh.param<std::string>("odom_frame", odom_frame, std::string("odom"));
@@ -40,6 +41,7 @@ int main(int argc, char** argv)
   nh.param<double>("pose_stale_sec", pose_stale_sec, 0.5);
   nh.param<bool>("flatten_z", flatten_z, false);
   nh.param<bool>("flatten_roll_pitch", flatten_roll_pitch, false);
+  nh.param<bool>("use_identity", use_identity, false);
 
   tf2_ros::Buffer tf_buffer(ros::Duration(120.0));
   tf2_ros::TransformListener tf_listener(tf_buffer);
@@ -74,6 +76,28 @@ int main(int argc, char** argv)
   ROS_INFO_STREAM("[map_odom_tf_bridge] pose_topic=" << pose_topic);
   ROS_INFO_STREAM("[map_odom_tf_bridge] flatten_z=" << (flatten_z ? "true" : "false")
                                                     << " flatten_roll_pitch=" << (flatten_roll_pitch ? "true" : "false"));
+  ROS_INFO_STREAM("[map_odom_tf_bridge] use_identity=" << (use_identity ? "true (Gazebo mode: map==odom)" : "false"));
+
+  // If use_identity mode, just publish identity transform without needing camera_pose
+  if (use_identity) {
+    ROS_INFO("[map_odom_tf_bridge] Identity mode: publishing map->odom as identity transform");
+    while (ros::ok()) {
+      geometry_msgs::TransformStamped out;
+      out.header.stamp = ros::Time::now() + ros::Duration(std::max(0.0, future_stamp_sec));
+      out.header.frame_id = map_frame;
+      out.child_frame_id = odom_frame;
+      out.transform.translation.x = 0.0;
+      out.transform.translation.y = 0.0;
+      out.transform.translation.z = 0.0;
+      out.transform.rotation.x = 0.0;
+      out.transform.rotation.y = 0.0;
+      out.transform.rotation.z = 0.0;
+      out.transform.rotation.w = 1.0;
+      tf_broadcaster.sendTransform(out);
+      rate.sleep();
+    }
+    return 0;
+  }
 
   while (ros::ok()) {
     ros::spinOnce();

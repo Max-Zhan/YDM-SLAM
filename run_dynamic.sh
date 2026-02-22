@@ -22,8 +22,8 @@ export YDM_YOLO_NMS_TH=0.45
 export YDM_YOLO_MASK_TH=0.5
 
 # FlowNet 配置
-export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
-export YDM_FLOW_NET_KIND=FASTFLOWNET
+# export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
+# export YDM_FLOW_NET_KIND=FASTFLOWNET
 
 # ✅ ROS 实时发布（直接发布，不需要 PCD 磁盘保存）
 export YDM_ROS=1
