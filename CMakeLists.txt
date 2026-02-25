@@ -305,6 +305,11 @@ if(YDM_WITH_ROS)
     add_executable(rgbd_ros
             Examples/ROS/rgbd_ros.cc)
     target_link_libraries(rgbd_ros ${PROJECT_NAME} ${catkin_LIBRARIES})
+
+    # RGB-D Inertial ROS node (IMU_RGBD mode)
+    add_executable(rgbd_inertial_ros
+            Examples/ROS/rgbd_inertial_ros.cc)
+    target_link_libraries(rgbd_inertial_ros ${PROJECT_NAME} ${catkin_LIBRARIES})
 endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Stereo)
 

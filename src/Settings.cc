@@ -509,31 +509,97 @@ namespace ORB_SLAM3 {
     {
         // Default COCO priors (fallback)
         params.class_priors_by_name.clear();
-        params.class_priors_by_name["person"] = 0.85f;
-        params.class_priors_by_name["bicycle"] = 0.85f;
-        params.class_priors_by_name["motorcycle"] = 0.85f;
-
-        params.class_priors_by_name["car"] = 0.70f;
-        params.class_priors_by_name["bus"] = 0.70f;
-        params.class_priors_by_name["truck"] = 0.70f;
-
+        // 高置信动态 (0.90)
+        params.class_priors_by_name["person"] = 0.90f;
+        params.class_priors_by_name["car"] = 0.90f;
+        params.class_priors_by_name["bus"] = 0.90f;
+        params.class_priors_by_name["train"] = 0.90f;
+        params.class_priors_by_name["truck"] = 0.90f;
+        params.class_priors_by_name["boat"] = 0.90f;
+        params.class_priors_by_name["bird"] = 0.90f;
+        params.class_priors_by_name["cat"] = 0.90f;
+        params.class_priors_by_name["dog"] = 0.90f;
+        params.class_priors_by_name["horse"] = 0.90f;
+        params.class_priors_by_name["sheep"] = 0.90f;
+        params.class_priors_by_name["cow"] = 0.90f;
+        params.class_priors_by_name["bear"] = 0.90f;
+        // 低置信动态 (0.75)
+        params.class_priors_by_name["bicycle"] = 0.75f;
+        params.class_priors_by_name["motorcycle"] = 0.75f;
+        params.class_priors_by_name["airplane"] = 0.75f;
+        params.class_priors_by_name["backpack"] = 0.75f;
+        params.class_priors_by_name["umbrella"] = 0.75f;
+        params.class_priors_by_name["handbag"] = 0.75f;
+        params.class_priors_by_name["suitcase"] = 0.75f;
+        params.class_priors_by_name["frisbee"] = 0.75f;
+        params.class_priors_by_name["skis"] = 0.75f;
+        params.class_priors_by_name["snowboard"] = 0.75f;
+        params.class_priors_by_name["skateboard"] = 0.75f;
+        params.class_priors_by_name["surfboard"] = 0.75f;
+        // 低置信静态 (0.50)
         params.class_priors_by_name["chair"] = 0.50f;
-        params.class_priors_by_name["suitcase"] = 0.50f;
-        params.class_priors_by_name["tv"] = 0.50f;
+        params.class_priors_by_name["couch"] = 0.50f;
+        params.class_priors_by_name["bottle"] = 0.50f;
+        params.class_priors_by_name["wine glass"] = 0.50f;
+        params.class_priors_by_name["cup"] = 0.50f;
+        params.class_priors_by_name["fork"] = 0.50f;
+        params.class_priors_by_name["knife"] = 0.50f;
+        params.class_priors_by_name["spoon"] = 0.50f;
+        params.class_priors_by_name["laptop"] = 0.50f;
         params.class_priors_by_name["mouse"] = 0.50f;
+        params.class_priors_by_name["keyboard"] = 0.50f;
+        params.class_priors_by_name["cell phone"] = 0.50f;
+        params.class_priors_by_name["book"] = 0.50f;
+        params.class_priors_by_name["vase"] = 0.50f;
+        params.class_priors_by_name["scissors"] = 0.50f;
+        params.class_priors_by_name["tv"] = 0.50f;
 
         params.class_priors_by_id.assign(80, params.p_bg);
-        // COCO IDs (based on yolov8 class order)
-        params.class_priors_by_id[0] = 0.85f;  // person
-        params.class_priors_by_id[1] = 0.85f;  // bicycle
-        params.class_priors_by_id[3] = 0.85f;  // motorcycle
-        params.class_priors_by_id[2] = 0.70f;  // car
-        params.class_priors_by_id[5] = 0.70f;  // bus
-        params.class_priors_by_id[7] = 0.70f;  // truck
-        params.class_priors_by_id[56] = 0.50f; // chair
-        params.class_priors_by_id[28] = 0.50f; // suitcase
-        params.class_priors_by_id[62] = 0.50f; // tv
-        params.class_priors_by_id[64] = 0.50f; // mouse
+        // COCO IDs — 高置信动态 (0.90)
+        params.class_priors_by_id[0]  = 0.90f;  // person
+        params.class_priors_by_id[2]  = 0.90f;  // car
+        params.class_priors_by_id[5]  = 0.90f;  // bus
+        params.class_priors_by_id[6]  = 0.90f;  // train
+        params.class_priors_by_id[7]  = 0.90f;  // truck
+        params.class_priors_by_id[8]  = 0.90f;  // boat
+        params.class_priors_by_id[14] = 0.90f;  // bird
+        params.class_priors_by_id[15] = 0.90f;  // cat
+        params.class_priors_by_id[16] = 0.90f;  // dog
+        params.class_priors_by_id[17] = 0.90f;  // horse
+        params.class_priors_by_id[18] = 0.90f;  // sheep
+        params.class_priors_by_id[19] = 0.90f;  // cow
+        params.class_priors_by_id[20] = 0.90f;  // bear
+        // COCO IDs — 低置信动态 (0.75)
+        params.class_priors_by_id[1]  = 0.75f;  // bicycle
+        params.class_priors_by_id[3]  = 0.75f;  // motorcycle
+        params.class_priors_by_id[4]  = 0.75f;  // airplane
+        params.class_priors_by_id[23] = 0.75f;  // backpack
+        params.class_priors_by_id[24] = 0.75f;  // umbrella
+        params.class_priors_by_id[25] = 0.75f;  // handbag
+        params.class_priors_by_id[27] = 0.75f;  // suitcase (COCO id=27, not 28)
+        params.class_priors_by_id[28] = 0.75f;  // frisbee
+        params.class_priors_by_id[29] = 0.75f;  // skis
+        params.class_priors_by_id[30] = 0.75f;  // snowboard
+        params.class_priors_by_id[35] = 0.75f;  // skateboard
+        params.class_priors_by_id[36] = 0.75f;  // surfboard
+        // COCO IDs — 低置信静态 (0.50)
+        params.class_priors_by_id[39] = 0.50f;  // bottle
+        params.class_priors_by_id[40] = 0.50f;  // wine glass
+        params.class_priors_by_id[41] = 0.50f;  // cup
+        params.class_priors_by_id[42] = 0.50f;  // fork
+        params.class_priors_by_id[43] = 0.50f;  // knife
+        params.class_priors_by_id[44] = 0.50f;  // spoon
+        params.class_priors_by_id[55] = 0.50f;  // chair
+        params.class_priors_by_id[56] = 0.50f;  // couch
+        params.class_priors_by_id[61] = 0.50f;  // tv
+        params.class_priors_by_id[62] = 0.50f;  // laptop
+        params.class_priors_by_id[63] = 0.50f;  // mouse
+        params.class_priors_by_id[64] = 0.50f;  // keyboard
+        params.class_priors_by_id[65] = 0.50f;  // cell phone
+        params.class_priors_by_id[66] = 0.50f;  // microwave
+        params.class_priors_by_id[72] = 0.50f;  // book
+        params.class_priors_by_id[74] = 0.50f;  // vase
+        params.class_priors_by_id[75] = 0.50f;  // scissors
     }
 
     void Settings::readDynamicProbParams(cv::FileStorage& fSettings) {

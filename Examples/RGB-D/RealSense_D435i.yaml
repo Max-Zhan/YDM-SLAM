@@ -8,10 +8,12 @@ File.version: "1.0"
 Camera.type: "PinHole"
 
 # Right Camera calibration and distortion parameters (OpenCV)
-Camera1.fx: 617.201
-Camera1.fy: 617.362
-Camera1.cx: 324.637
-Camera1.cy: 242.462
+# Matched to Gazebo RealSense plugin: 640x480, hfov=60deg
+# fx = fy = width / (2 * tan(hfov/2)) = 640 / (2 * tan(30deg)) = 554.26
+Camera1.fx: 554.26
+Camera1.fy: 554.26
+Camera1.cx: 320.0
+Camera1.cy: 240.0
 
 
 # distortion parameters
@@ -41,7 +43,7 @@ RGBD.DepthMapFactor: 1000.0
 # ORB Parameters
 #--------------------------------------------------------------------------------------------
 # ORB Extractor: Number of features per image
-ORBextractor.nFeatures: 3000
+ORBextractor.nFeatures: 4000
 
 # ORB Extractor: Scale factor between levels in the scale pyramid 	
 ORBextractor.scaleFactor: 1.2
@@ -53,8 +55,8 @@ ORBextractor.nLevels: 8
 # Image is divided in a grid. At each cell FAST are extracted imposing a minimum response.
 # Firstly we impose iniThFAST. If no corners are detected we impose a lower value minThFAST
 # You can lower these values if your images have low contrast			
-ORBextractor.iniThFAST: 15
-ORBextractor.minThFAST: 5
+ORBextractor.iniThFAST: 12
+ORBextractor.minThFAST: 3
 
 # CLAHE (Contrast Limited Adaptive Histogram Equalization)
 # Enable for low-contrast environments like indoor scenes

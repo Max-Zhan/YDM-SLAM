@@ -74,6 +74,7 @@ build_project() {
 	cmake --build . --target flow_infer -- -j4
 	if [[ "$WITH_ROS" == "1" ]]; then
 		cmake --build . --target rgbd_ros -- -j4
+		cmake --build . --target rgbd_inertial_ros -- -j4
 	fi
 }
 

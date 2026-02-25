@@ -3011,7 +3011,7 @@ namespace ORB_SLAM3
                     return;
                 }
 
-                if (!mFastInit && (mCurrentFrame.mpImuPreintegratedFrame->avgA - mLastFrame.mpImuPreintegratedFrame->avgA).norm() < 0.5)
+                if (!mFastInit && (mCurrentFrame.mpImuPreintegratedFrame->avgA - mLastFrame.mpImuPreintegratedFrame->avgA).norm() < 0.01)
                 {
                     cout << "not enough acceleration" << endl;
                     return;
