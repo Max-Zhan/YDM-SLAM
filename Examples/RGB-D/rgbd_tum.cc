@@ -20,6 +20,7 @@
 #include<algorithm>
 #include<fstream>
 #include<chrono>
+#include<cstdlib>
 
 #include<opencv2/core/core.hpp>
 
@@ -76,7 +77,11 @@ int main(int argc, char **argv)
     }
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::RGBD,true,0,"",bStepByStep);
+    bool bUseViewer = true;
+    const char* envViewer = std::getenv("YDM_NO_VIEWER");
+    if(envViewer && std::string(envViewer) == "1")
+        bUseViewer = false;
+    ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::RGBD,bUseViewer,0,"",bStepByStep);
     float imageScale = SLAM.GetImageScale();
 
     // Vector for tracking time statistics

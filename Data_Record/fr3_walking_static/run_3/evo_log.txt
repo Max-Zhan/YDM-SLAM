@@ -1,0 +1,110 @@
+APE w.r.t. translation part (m)
+(with SE(3) Umeyama alignment)
+
+       max	0.038874
+      mean	0.010156
+    median	0.009420
+       min	0.000654
+      rmse	0.011360
+       sse	0.092144
+       std	0.005091
+
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/ape_trans_part_camera_raw.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/ape_trans_part_camera_map.png
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty
+APE w.r.t. translation part (m)
+(with SE(3) Umeyama alignment)
+
+       max	0.032106
+      mean	0.008429
+    median	0.006162
+       min	0.001800
+      rmse	0.010643
+       sse	0.003738
+       std	0.006499
+
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/ape_trans_part_keyframe_raw.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/ape_trans_part_keyframe_map.png
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty
+RPE w.r.t. translation part (m)
+for delta = 1 (frames) using consecutive pairs
+(with SE(3) Umeyama alignment)
+
+       max	0.041391
+      mean	0.005467
+    median	0.004311
+       min	0.000226
+      rmse	0.007074
+       sse	0.035675
+       std	0.004488
+
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/rpe_trans_part_d1f_camera_raw.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/rpe_trans_part_d1f_camera_map.png
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty
+RPE w.r.t. translation part (m)
+for delta = 1 (frames) using consecutive pairs
+(with SE(3) Umeyama alignment)
+
+       max	0.035991
+      mean	0.009863
+    median	0.006484
+       min	0.001341
+      rmse	0.012469
+       sse	0.004975
+       std	0.007628
+
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/rpe_trans_part_d1f_keyframe_raw.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/rpe_trans_part_d1f_keyframe_map.png
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty
+--------------------------------------------------------------------------------
+name:	CameraTrajectory
+infos:	714 poses, 3.902m path length, 24.832s duration
+--------------------------------------------------------------------------------
+name:	KeyFrameTrajectory
+infos:	33 poses, 0.384m path length, 21.384s duration
+--------------------------------------------------------------------------------
+name:	groundtruth
+infos:	2484 poses, 0.629m path length, 24.829s duration
+[ERROR] Can't plot speeds of groundtruth: bad timestamps: 1341846251.4587 & 1341846251.4587
+--------------------------------------------------------------------------------
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xyz_trajectories.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xyz_xyz.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xyz_rpy.png
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xyz_speeds.png
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty
+--------------------------------------------------------------------------------
+name:	CameraTrajectory
+infos:	714 poses, 3.902m path length, 24.832s duration
+--------------------------------------------------------------------------------
+name:	KeyFrameTrajectory
+infos:	33 poses, 0.384m path length, 21.384s duration
+--------------------------------------------------------------------------------
+name:	groundtruth
+infos:	2484 poses, 0.629m path length, 24.829s duration
+[ERROR] Can't plot speeds of groundtruth: bad timestamps: 1341846251.4587 & 1341846251.4587
+--------------------------------------------------------------------------------
+Plot saved to /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xy_trajectories.png
+[WARNING] /home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/fr3_walking_static/run_3/evo/traj_xy_xyz.png exists, overwrite?
+enter 'y' to overwrite or any other key to cancel
+[ERROR] Unhandled error in evo.main_traj
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.8/dist-packages/evo/entry_points.py", line 95, in launch
+    main_module.run(args)
+  File "/usr/local/lib/python3.8/dist-packages/evo/main_traj.py", line 441, in run
+    plot_collection.export(args.save_plot,
+  File "/usr/local/lib/python3.8/dist-packages/evo/tools/plot.py", line 242, in export
+    if confirm_overwrite and not user.check_and_confirm_overwrite(
+  File "/usr/local/lib/python3.8/dist-packages/evo/tools/user.py", line 44, in check_and_confirm_overwrite
+    return confirm("enter 'y' to overwrite or any other key to cancel")
+  File "/usr/local/lib/python3.8/dist-packages/evo/tools/user.py", line 35, in confirm
+    if input(msg + "\n") != key:
+EOFError: EOF when reading a line
+
+[ERROR] evo module evo.main_traj crashed - no logfile written (disabled)
+QFileSystemWatcher::removePaths: list is empty
+QFileSystemWatcher::removePaths: list is empty

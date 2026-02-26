@@ -22,8 +22,8 @@ export YDM_YOLO_NMS_TH=0.45
 export YDM_YOLO_MASK_TH=0.5
 
 # FlowNet 配置
-# export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
-# export YDM_FLOW_NET_KIND=FASTFLOWNET
+export YDM_FLOW_NET_MODEL_PATH="$SCRIPT_DIR/FastFlowNet/export/fastflownet_things3d_dynamic.onnx"
+export YDM_FLOW_NET_KIND=FASTFLOWNET
 
 # ✅ ROS 实时发布（直接发布，不需要 PCD 磁盘保存）
 export YDM_ROS=1
@@ -32,9 +32,31 @@ export YDM_PCD_DUMP_DYNAMIC=0      # 关闭 PCD 磁盘保存（实时发布已�
 # ✅ 动态概率可视化（关键点着色）
 export YDM_DRAW_DYNPROB=${YDM_DRAW_DYNPROB:-1}
 
+# ✅ 启用MapPoint动态概率传播（LBA权重依赖此项）
+export YDM_DYN_UPDATE_MP=1
+
 # ✅ 动态剔除模式：hard / soft（默认 soft）
 export YDM_DYN_CULL_MODE=${YDM_DYN_CULL_MODE:-soft}
-export YDM_DYNPROB_TAU_DROP=0.5 # 动态剔除阈值（越高越严格剔除）
+export YDM_DYNPROB_TAU_DROP=${YDM_DYNPROB_TAU_DROP:-0.60} # 剔除阈值（walking_xyz需要更激进）
+export YDM_DYNPROB_W_SOFT_TH=${YDM_DYNPROB_W_SOFT_TH:-0.40} # 软权重阈值（p_dyn>0.4就开始降权）
+
+# ✅ 实验调参
+export YDM_DYNPROB_RHO=${YDM_DYNPROB_RHO:-0.95}              # 先验权重（stride>1时需要高值保持记忆）
+export YDM_DYNPROB_WARP_DECAY=${YDM_DYNPROB_WARP_DECAY:-0.95} # warp概率衰减（0.95: stride=3时2帧后p=0.86仍有效）
+export YDM_DYNPROB_LAMBDA_W=${YDM_DYNPROB_LAMBDA_W:-8.0}     # 权重正则化（抑制单通道独大）
+export YDM_DYNPROB_W_RES_MAX=${YDM_DYNPROB_W_RES_MAX:-0.35}  # 残差权重上限
+export YDM_DYNPROB_SR_MIN=${YDM_DYNPROB_SR_MIN:-0.75}        # sigmoid缩放下限（减缓饱和）
+export YDM_DYNPROB_SR_RATIO=${YDM_DYNPROB_SR_RATIO:-0.60}    # sigmoid缩放比例
+export YDM_DYNPROB_TAU_EPI=${YDM_DYNPROB_TAU_EPI:-1.0}       # 极线距离阈值（收紧，让极线通道有效）
+export YDM_DYNPROB_SIGMA_EPI=${YDM_DYNPROB_SIGMA_EPI:-1.5}   # 极线高斯sigma（d=2px → p_epi≈0.59，有区分度）
+export YDM_DYNPROB_F_INLIER_MIN=${YDM_DYNPROB_F_INLIER_MIN:-30}
+export YDM_DYNPROB_F_MAX_SAMPLES=${YDM_DYNPROB_F_MAX_SAMPLES:-2000}
+
+# ✅ 光流去噪
+export YDM_FLOW_DENOISE=${YDM_FLOW_DENOISE:-1}       # 中值滤波去噪
+export YDM_FLOW_DENOISE_KSIZE=${YDM_FLOW_DENOISE_KSIZE:-5} # 滤波核大小
+export YDM_FLOW_MIN_MAG=${YDM_FLOW_MIN_MAG:-0.3}     # 光流最小幅值（低于此值归零）
+export YDM_RESIDUAL_MAX_CLAMP=${YDM_RESIDUAL_MAX_CLAMP:-20.0} # 残差上限截断
 
 # ✅ 动态概率日志（用于确认是否计算）
 export YDM_DYNPROB_LOG=${YDM_DYNPROB_LOG:-1}
@@ -52,7 +74,7 @@ export YDM_DYNPROB_LOG_PATH=${YDM_DYNPROB_LOG_PATH:-/tmp/ydm_dynprob.log}
 export YDM_ROS_TRANSFORM_MODE=${YDM_ROS_TRANSFORM_MODE:-CAMERA_OPTICAL}
 
 # 调试可视化
-export YDM_VIEW_DEBUG=1
+export YDM_VIEW_DEBUG=0
 export YDM_VIEW_DEBUG_EVERY=1        # 每1帧刷新一次
 export YDM_VIEW_RESIDUAL_MAX=50      # Residual 归一化上限（像素）
 export YDM_VIEW_FLOW_MAX=15          # Flow 归一化上限（像素）
@@ -85,7 +107,7 @@ export YDM_VALID_ERODE=2
 export YDM_BG_GRAD_TH=10
 
 # ✅ 新增：动态物体检测参数
-export YDM_OVERLAP_DYNAMIC_TH=0.2   # YOLO 实例重叠阈值（范围 0.0-1.0）
+export YDM_OVERLAP_DYNAMIC_TH=0.7   # YOLO 实例重叠阈值（范围 0.0-1.0）
                                       # - 计算公式: ratio = overlap / min(instance_size, motion_size)
                                       # - ratio > 0.70 → 标记为动态
                                       # - 0.5 = 宽松（更多动态物体）
@@ -109,7 +131,7 @@ export YDM_REF_DEBUG=1               # 打印时序稳定与动量调试
 export YDM_BG_PEEL=1                       # 启用背景剥离模式（0=关闭，1=开启）
 export YDM_BG_PEEL_ITERS=5                 # 迭代次数（DIO-SLAM 论文推荐值）
 export YDM_BG_PEEL_STRIDE=4                # GN/统计采样步长（越大越快但thr更抖）
-export YDM_BG_PEEL_SIGMA_SCALE=6        # thr = median + sigma*1.4826*MAD（更大=更"宽容"=背景更纯）
+export YDM_BG_PEEL_SIGMA_SCALE=8        # thr = median + sigma*1.4826*MAD（6→8，放宽背景剥离）
 export YDM_BG_PEEL_MIN_PX=3.0              # thr 最小值（防止某些帧thr过小导致背景乱闪）
 export YDM_BG_PEEL_HUBER_DELTA=5.0         # Huber鲁棒核（若你用于位姿/权重）
 export YDM_BG_PEEL_MIN_INLIER_RATIO=0.5    # early stop 背景占比下限
@@ -140,6 +162,10 @@ export YDM_PERF_TIMING_WINDOW=${YDM_PERF_TIMING_WINDOW:-10}  # 每10帧输出一
 # ✅ 新增：FlowNet异步执行（与ORB提取并行）
 export YDM_FLOWNET_ASYNC=${YDM_FLOWNET_ASYNC:-1}      # 0=同步（默认），1=异步
 
+# ✅ 新增：综合诊断日志（CSV格式，用于离线分析）
+export YDM_DIAG_LOG=${YDM_DIAG_LOG:-1}
+export YDM_DIAG_LOG_PATH=${YDM_DIAG_LOG_PATH:-/home/max/DynamicSLAM/YOLOv8-ORBSLAM/Data_Record/ydm_diag.csv}
+
 # 禁用旧的pipeline profiling（避免重复输出）
 export YDM_PIPELINE_PROFILE=${YDM_PIPELINE_PROFILE:-0}
 export YDM_PIPELINE_PROFILE_EVERY=30
@@ -154,6 +180,7 @@ echo "BG Peeling: $YDM_BG_PEEL (iterations=$YDM_BG_PEEL_ITERS)"
 echo "Temporal Smooth: $YDM_REF_TEMPORAL"
 echo "Performance Timing: $YDM_PERF_TIMING (window=$YDM_PERF_TIMING_WINDOW)"
 echo "FlowNet Async: $YDM_FLOWNET_ASYNC"
+echo "Diagnostic Log: $YDM_DIAG_LOG (path=$YDM_DIAG_LOG_PATH)"
 echo "========================================="
 echo ""
 

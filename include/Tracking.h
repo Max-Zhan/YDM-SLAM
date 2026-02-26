@@ -211,10 +211,32 @@ public:
     std::unique_ptr<DynamicProbEstimator> mpDynProbEstimator;
     DynamicProbAsyncCache mDynProbCache;
     cv::Mat mPrevDynProbMap;
+    cv::Mat mCachedSemProbMap;  // cached sem_prob_map from last stride frame
     DynamicProbStats mLastDynProbStats;
     std::ofstream mDynProbLog;
     bool mDynProbLogInit = false;
     long unsigned int mDynProbFrameId = 0;
+
+    // ========== YDM Diagnostic Log ==========
+    std::ofstream mDiagLog;
+    bool mDiagLogInit = false;
+    bool mDiagLogEnabled = false;
+    std::chrono::steady_clock::time_point mDiagFirstFrameTime;
+
+    // Cached per-frame diagnostic state (set in ComputeDynamicProbabilities)
+    bool mDiag_isStride = false;
+    bool mDiag_runYolo = false;
+    bool mDiag_runFlowNet = false;
+    bool mDiag_hasFlow = false;
+    bool mDiag_hasResidual = false;
+    int  mDiag_warpMode = 0;  // 0=clone, 1=ffn, 2=lk
+    bool mDiag_hardPrune = false;
+    float mDiag_pmin = 0.0f;
+    float mDiag_pmax = 0.0f;
+
+    void InitDiagLog();
+    void WriteDiagRow();
+    void CloseDiagLog();
 
     // ========== YDM Performance Profiling ==========
     struct PerformanceStats {

@@ -286,9 +286,26 @@ bool FlowNetOnnx::InferFlow(const cv::Mat& img1, const cv::Mat& img2, cv::Mat& f
         cv::Mat bgr1 = To3CH(img1);
         cv::Mat bgr2 = To3CH(img2);
 
+        // Optional downscale for faster inference (e.g., YDM_FLOW_NET_SCALE=0.5)
+        float flow_scale = 1.0f;
+        if (const char* env_scale = std::getenv("YDM_FLOW_NET_SCALE"))
+        {
+            try { flow_scale = std::stof(std::string(env_scale)); } catch (...) { flow_scale = 1.0f; }
+            if (flow_scale <= 0.0f || flow_scale > 1.0f) flow_scale = 1.0f;
+        }
+        if (flow_scale < 1.0f)
+        {
+            cv::resize(bgr1, bgr1, cv::Size(), flow_scale, flow_scale, cv::INTER_LINEAR);
+            cv::resize(bgr2, bgr2, cv::Size(), flow_scale, flow_scale, cv::INTER_LINEAR);
+        }
+
         // Orig size
-        const int origH = bgr1.rows;
-        const int origW = bgr1.cols;
+        const int origH = img1.rows;
+        const int origW = img1.cols;
+
+        // Size after optional downscale
+        const int scaledH = bgr1.rows;
+        const int scaledW = bgr1.cols;
 
         // Prepared size (may be resized/padded depending on mode)
         int H = 0, W = 0;
@@ -446,18 +463,27 @@ bool FlowNetOnnx::InferFlow(const cv::Mat& img1, const cv::Mat& img2, cv::Mat& f
             // FastFlowNet output is usually low-res (e.g., H/4 x W/4) and needs:
             // 1) upsample to padded input size
             // 2) multiply by div_flow
-            // 3) CROP back to original size (not resize - preserves geometry)
+            // 3) CROP back to (possibly downscaled) size
+            // 4) upscale flow to original resolution if downscaled
 
             cv::Mat flow_up;
             cv::resize(flowPadded, flow_up, cv::Size(W, H), 0, 0, cv::INTER_LINEAR);
             flow_up *= div_flow;
 
-            // Crop the padded region to get back to original size
-            cv::Rect roi(0, 0, origW, origH);
+            // Crop the padded region to get back to scaled size
+            cv::Rect roi(0, 0, scaledW, scaledH);
             if (roi.width <= flow_up.cols && roi.height <= flow_up.rows)
                 flow = flow_up(roi).clone();
             else
                 flow = flow_up.clone();
+
+            // Upscale flow to original resolution if downscaled
+            if (flow_scale < 1.0f)
+            {
+                const float inv_scale = 1.0f / flow_scale;
+                cv::resize(flow, flow, cv::Size(origW, origH), 0, 0, cv::INTER_LINEAR);
+                flow *= inv_scale;  // scale flow vectors to match original pixel coordinates
+            }
         }
         else
         {

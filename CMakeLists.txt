@@ -171,6 +171,7 @@ add_library(${PROJECT_NAME} SHARED
         src/PointCloudMapping.cc
         src/DynamicProb/DynamicProbEstimator.cc
         src/DynamicProb/DynamicProbAsyncCache.cc
+        src/DynamicProb/LKFlowUtil.cc
         include/System.h
         include/Tracking.h
         include/LocalMapping.h
@@ -203,6 +204,7 @@ add_library(${PROJECT_NAME} SHARED
         include/DynamicProb/DynamicProbParams.h
         include/DynamicProb/DynamicProbEstimator.h
         include/DynamicProb/DynamicProbAsyncCache.h
+        include/DynamicProb/LKFlowUtil.h
         include/Settings.h
         include/YoloDetect.h
         include/yolov8_seg_onnx.h

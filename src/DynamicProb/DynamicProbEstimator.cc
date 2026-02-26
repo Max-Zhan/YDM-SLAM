@@ -1,4 +1,5 @@
 #include "DynamicProb/DynamicProbEstimator.h"
+#include "DynamicProb/LKFlowUtil.h"
 #include "Frame.h"
 #include "MapPoint.h"
 
@@ -162,7 +163,7 @@ void DynamicProbEstimator::ComputeSemanticMaps(const cv::Mat &instance_id_mask,
                         const float p_mask = Sigmoid(params_.a_bd * dist_row[x]);
                         float p_sem = params_.p_bg + p_mask * (pcls - params_.p_bg);
                         const float s = std::pow(inst_score[id], params_.alpha_score);
-                        p_sem = ClampProb(s * p_sem);
+                        p_sem = ClampProb(params_.p_bg + s * (p_sem - params_.p_bg));
                         p_row[x] = p_sem;
                     }
                 }
@@ -321,7 +322,8 @@ bool DynamicProbEstimator::ComputeEpipolar(const cv::Mat &prev_gray,
 void DynamicProbEstimator::ComputeForFrame(Frame &frame,
                                            const DynamicProbInputs &in,
                                            cv::Mat *out_prob_map,
-                                           DynamicProbStats *stats)
+                                           DynamicProbStats *stats,
+                                           cv::Mat *out_sem_prob_map)
 {
     const int N = frame.N;
     if (N <= 0)
@@ -337,7 +339,16 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
     bool sem_available = false;
     bool res_available = false;
 
-    ComputeSemanticMaps(in.instance_id_mask, in.class_ids, in.class_names, in.scores, sem_map, inst_sem_prior, sem_available);
+    // Use cached sem_prob_map if provided (non-stride frames), skip expensive recomputation
+    if (!in.cached_sem_prob_map.empty())
+    {
+        sem_map = in.cached_sem_prob_map;
+        sem_available = true;
+    }
+    else
+    {
+        ComputeSemanticMaps(in.instance_id_mask, in.class_ids, in.class_names, in.scores, sem_map, inst_sem_prior, sem_available);
+    }
     ComputeResidualMap(in.residual, in.valid_mask, in.out_thr, res_map, res_available);
 
     std::vector<float> p_epi;
@@ -358,19 +369,53 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         epi_available = epi_available_local;
     }
 
-    // Build propagated prior map
+    // Build propagated prior map — three-branch warp
     cv::Mat prior_map;
+    enum WarpMode { WARP_FFN, WARP_LK, WARP_CLONE } warp_mode = WARP_CLONE;
+    int lk_tracked = 0, lk_inliers = 0;
+
     if (!in.prob_prev.empty())
     {
         if (!in.flow_prev_to_cur.empty())
         {
+            // Branch A: full-res FFN warp
             WarpProbability(in.prob_prev, in.flow_prev_to_cur, prior_map, true);
             DecayProbability(prior_map, params_.warp_decay);
+            warp_mode = WARP_FFN;
+        }
+        else if (!in.is_stride_frame && !in.prev_gray.empty() && !in.cur_gray.empty())
+        {
+            // Branch B: intermediate frame — LK sparse→dense at low-res
+            LKFlowResult lk = ComputeLKDenseFlowLR(in.prev_gray, in.cur_gray, 320, 240, 1200);
+            lk_tracked = lk.num_tracked;
+            lk_inliers = lk.num_inliers;
+            if (lk.ok)
+            {
+                // Downsample prob_prev to low-res
+                cv::Mat prob_lr;
+                cv::resize(in.prob_prev, prob_lr, cv::Size(320, 240), 0, 0, cv::INTER_LINEAR);
+                // Warp at low-res
+                cv::Mat warped_lr;
+                WarpProbability(prob_lr, lk.flow_lr, warped_lr, true);
+                DecayProbability(warped_lr, params_.warp_decay);
+                // Upsample back to full-res
+                cv::resize(warped_lr, prior_map, in.prob_prev.size(), 0, 0, cv::INTER_LINEAR);
+                warp_mode = WARP_LK;
+            }
+            else
+            {
+                // LK failed — fallback to clone
+                prior_map = in.prob_prev.clone();
+                DecayProbability(prior_map, params_.warp_decay);
+                warp_mode = WARP_CLONE;
+            }
         }
         else
         {
+            // Branch C: fallback clone + decay
             prior_map = in.prob_prev.clone();
             DecayProbability(prior_map, params_.warp_decay);
+            warp_mode = WARP_CLONE;
         }
 
         if (!in.cur_gray.empty() && prior_map.size() != in.cur_gray.size())
@@ -453,7 +498,23 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         if (sem_ok) w_sem = (N_sem + lw) / denom;
         if (res_ok) w_res = (N_res + lw) / denom;
         if (epi_ok) w_epi = (N_epi + lw) / denom;
+
+        // Cap w_res and redistribute excess to other channels
+        if (res_ok && w_res > params_.w_res_max)
+        {
+            const float excess = w_res - params_.w_res_max;
+            w_res = params_.w_res_max;
+            const float other_sum = w_sem + w_epi;
+            if (other_sum > 0.0f)
+            {
+                w_sem += excess * (w_sem / other_sum);
+                w_epi += excess * (w_epi / other_sum);
+            }
+        }
     }
+
+    const int like_available = sem_ok + res_ok + epi_ok;
+    const float effective_rho = (like_available > 0) ? params_.rho : 1.0f;
 
     float mean_dyn = 0.0f;
     int dropped = 0;
@@ -481,13 +542,13 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         if (!prior_map.empty())
             p_prior = SampleBilinearFloat(prior_map, pt.x, pt.y, 0.5f);
 
-        const float L_prior = params_.rho * Logit(p_prior);
+        const float L_prior = effective_rho * Logit(p_prior);
         const float L_like = w_sem * Logit(p_sem) + w_res * Logit(p_res) + w_epi * Logit(p_ep);
         const float L_post = L_prior + L_like;
         const float p_post = ClampProb(Sigmoid(L_post));
 
         frame.mvDynProb[i] = p_post;
-        frame.mvStaticWeight[i] = 1.0f - p_post;
+        frame.mvStaticWeight[i] = (p_post < params_.w_soft_th) ? 1.0f : (1.0f - p_post);
         frame.mvbDynOutlier[i] = (p_post > params_.tau_drop);
         if (frame.mvbDynOutlier[i]) dropped++;
 
@@ -525,7 +586,7 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
                             const float p_prior = prior_row[x];
                             const float ps = sem_row ? sem_row[x] : params_.p_bg;
                             const float pr = res_row ? res_row[x] : 0.5f;
-                            const float L_prior = params_.rho * Logit(p_prior);
+                            const float L_prior = effective_rho * Logit(p_prior);
                             const float L_like = w_sem * Logit(ps) + w_res * Logit(pr);
                             const float L_post = L_prior + L_like;
                             out[x] = ClampProb(Sigmoid(L_post));
@@ -571,6 +632,10 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         }
     }
 
+    // Output computed sem_prob_map for caching by caller
+    if (out_sem_prob_map)
+        *out_sem_prob_map = sem_map;
+
     if (stats)
     {
         stats->mean_p_dyn = mean_dyn;
@@ -583,6 +648,21 @@ void DynamicProbEstimator::ComputeForFrame(Frame &frame,
         stats->w_epi = w_epi;
         stats->f_inliers = f_inliers;
         stats->epi_ms = epi_ms;
+        stats->lk_num_tracked = lk_tracked;
+        stats->lk_num_inliers = lk_inliers;
+
+        // Compute average epipolar distance across features
+        if (epi_available && !d_epi.empty())
+        {
+            float sum_d = 0.0f;
+            for (size_t i = 0; i < d_epi.size(); ++i)
+                sum_d += d_epi[i];
+            stats->avg_epi_dist = sum_d / static_cast<float>(d_epi.size());
+        }
+        else
+        {
+            stats->avg_epi_dist = 0.0f;
+        }
     }
 }
 

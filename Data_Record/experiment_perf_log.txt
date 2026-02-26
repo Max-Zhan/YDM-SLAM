@@ -1,0 +1,73 @@
+
+╔══════════════════════════════════════════════╗
+║   YDM-SLAM Multi-Dataset Experiment          ║
+║   Runs per dataset: 3                        ║
+╚══════════════════════════════════════════════╝
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_walking_xyz
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.018241  |  FPS: 19.2
+  Run 2/3 ...
+    APE RMSE: 0.016845  |  FPS: 19.2
+  Run 3/3 ...
+    APE RMSE: 0.017731  |  FPS: 19.2
+  Best: run_2 (RMSE=0.016845)  |  Avg FPS: 19.2
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_walking_static
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.010528  |  FPS: 21.3
+  Run 2/3 ...
+    APE RMSE: 0.012052  |  FPS: 21.3
+  Run 3/3 ...
+    APE RMSE: 0.011360  |  FPS: 21.3
+  Best: run_1 (RMSE=0.010528)  |  Avg FPS: 21.3
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_sitting_xyz
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.009854  |  FPS: 19.6
+  Run 2/3 ...
+    APE RMSE: 0.009761  |  FPS: 19.6
+  Run 3/3 ...
+    APE RMSE: 0.010052  |  FPS: 20.0
+  Best: run_2 (RMSE=0.009761)  |  Avg FPS: 19.7
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_sitting_static
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.017479  |  FPS: 20.0
+  Run 2/3 ...
+    APE RMSE: 0.015744  |  FPS: 20.0
+  Run 3/3 ...
+    APE RMSE: 0.017888  |  FPS: 20.0
+  Best: run_2 (RMSE=0.015744)  |  Avg FPS: 20.0
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr2_desk_with_person
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.015186  |  FPS: 20.8
+  Run 2/3 ...
+    APE RMSE: 0.015864  |  FPS: 20.8
+  Run 3/3 ...
+    APE RMSE: 0.014605  |  FPS: 20.8
+  Best: run_3 (RMSE=0.014605)  |  Avg FPS: 20.8
+
+╔══════════════════════════════════════════════╗
+║   Experiment Complete                         ║
+╚══════════════════════════════════════════════╝
+
+YDM-SLAM Experiment Summary - 2026年 02月 26日 星期四 12:20:17 CST
+==========================================
+  fr3_walking_xyz: best_rmse=0.016845 (run 2) avg_fps=19.2
+  fr3_walking_static: best_rmse=0.010528 (run 1) avg_fps=21.3
+  fr3_sitting_xyz: best_rmse=0.009761 (run 2) avg_fps=19.7
+  fr3_sitting_static: best_rmse=0.015744 (run 2) avg_fps=20.0
+  fr2_desk_with_person: best_rmse=0.014605 (run 3) avg_fps=20.8

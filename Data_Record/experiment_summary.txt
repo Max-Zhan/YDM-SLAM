@@ -1,0 +1,7 @@
+YDM-SLAM Experiment Summary - 2026年 02月 26日 星期四 12:20:17 CST
+==========================================
+  fr3_walking_xyz: best_rmse=0.016845 (run 2) avg_fps=19.2
+  fr3_walking_static: best_rmse=0.010528 (run 1) avg_fps=21.3
+  fr3_sitting_xyz: best_rmse=0.009761 (run 2) avg_fps=19.7
+  fr3_sitting_static: best_rmse=0.015744 (run 2) avg_fps=20.0
+  fr2_desk_with_person: best_rmse=0.014605 (run 3) avg_fps=20.8

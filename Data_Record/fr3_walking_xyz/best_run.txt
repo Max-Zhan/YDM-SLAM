@@ -1,0 +1,3 @@
+best_run=2
+best_rmse=0.016845
+avg_fps=19.2

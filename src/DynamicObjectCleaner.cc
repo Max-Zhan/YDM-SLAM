@@ -1347,6 +1347,55 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
     mPrevFlow = outFlowPrevToCurr.clone();
     mPrevGray = currGray.clone();
 
+    // ✅ FLOW DENOISING: Median filter to remove salt-and-pepper noise from FlowNet
+    {
+        static const bool enable_flow_denoise = (std::getenv("YDM_FLOW_DENOISE") == nullptr ||
+                                                  std::string(std::getenv("YDM_FLOW_DENOISE")) != "0");
+        if (enable_flow_denoise)
+        {
+            int ksize = 5;
+            if (const char* env = std::getenv("YDM_FLOW_DENOISE_KSIZE"))
+            {
+                try { ksize = std::stoi(std::string(env)); } catch (...) {}
+                if (ksize % 2 == 0) ksize++;
+                if (ksize < 3) ksize = 3;
+                if (ksize > 9) ksize = 9;
+            }
+            cv::Mat channels[2];
+            cv::split(outFlowPrevToCurr, channels);
+            cv::medianBlur(channels[0], channels[0], ksize);
+            cv::medianBlur(channels[1], channels[1], ksize);
+            cv::merge(channels, 2, outFlowPrevToCurr);
+        }
+    }
+
+    // ✅ FLOW MAGNITUDE FLOOR: Zero out sub-pixel noise
+    {
+        static float flow_min_mag = -1.0f;
+        if (flow_min_mag < 0.0f)
+        {
+            flow_min_mag = 0.3f;
+            if (const char* env = std::getenv("YDM_FLOW_MIN_MAG"))
+            {
+                try { flow_min_mag = std::stof(std::string(env)); } catch (...) {}
+            }
+        }
+        if (flow_min_mag > 0.0f)
+        {
+            const float mag2_th = flow_min_mag * flow_min_mag;
+            #pragma omp parallel for if(outFlowPrevToCurr.rows * outFlowPrevToCurr.cols > 640*480)
+            for (int y = 0; y < outFlowPrevToCurr.rows; ++y)
+            {
+                cv::Vec2f *fptr = outFlowPrevToCurr.ptr<cv::Vec2f>(y);
+                for (int x = 0; x < outFlowPrevToCurr.cols; ++x)
+                {
+                    if (fptr[x][0]*fptr[x][0] + fptr[x][1]*fptr[x][1] < mag2_th)
+                        fptr[x] = cv::Vec2f(0.0f, 0.0f);
+                }
+            }
+        }
+    }
+
     cv::Mat egoFlow;
     ComputeEgoFlow(prevDepthMeters, TcwPrev, TcwCurr, K, egoFlow, outValidMask);
 
@@ -1415,6 +1464,17 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
             cv::bitwise_and(outValidMask, gradMask, outValidMask);
     }
 
+    // ✅ RESIDUAL CLAMPING: Cap max residual to prevent outlier domination
+    static float residual_max_clamp = -1.0f;
+    if (residual_max_clamp < 0.0f)
+    {
+        residual_max_clamp = 30.0f;
+        if (const char* env = std::getenv("YDM_RESIDUAL_MAX_CLAMP"))
+        {
+            try { residual_max_clamp = std::stof(std::string(env)); } catch (...) {}
+        }
+    }
+
     outResidual = cv::Mat::zeros(currGray.size(), CV_32FC1);
 #pragma omp parallel for if(currGray.rows * currGray.cols > 640 * 480)
     for (int y = 0; y < currGray.rows; ++y)
@@ -1428,7 +1488,9 @@ bool DynamicObjectCleaner::ComputeFlowAndResidualRGBD(const cv::Mat &prevGray,
             if (!vptr[x])
                 continue;
             const cv::Vec2f df = fptr[x] - eptr[x];
-            rptr[x] = std::sqrt(df[0] * df[0] + df[1] * df[1]);
+            float r = std::sqrt(df[0] * df[0] + df[1] * df[1]);
+            if (r > residual_max_clamp) r = residual_max_clamp;
+            rptr[x] = r;
         }
     }
 

@@ -100,6 +100,43 @@ namespace ORB_SLAM3
         return (static_cast<int>(frame_id) % stride == 0);
     }
 
+    static void ApplyDynProbEnvOverrides(DynamicProbParams &p)
+    {
+        auto readFloatEnv = [](const char* name, float &dst, float lo, float hi) {
+            if (const char* env = std::getenv(name)) {
+                try {
+                    const float v = std::stof(std::string(env));
+                    if (std::isfinite(v)) dst = std::max(lo, std::min(hi, v));
+                } catch (...) {}
+            }
+        };
+        auto readIntEnv = [](const char* name, int &dst, int lo, int hi) {
+            if (const char* env = std::getenv(name)) {
+                try {
+                    const int v = std::stoi(std::string(env));
+                    dst = std::max(lo, std::min(hi, v));
+                } catch (...) {}
+            }
+        };
+
+        readFloatEnv("YDM_DYNPROB_TAU_DROP",     p.tau_drop,    0.0f, 1.0f);
+        readFloatEnv("YDM_DYNPROB_W_SOFT_TH",    p.w_soft_th,   0.0f, 1.0f);
+        readFloatEnv("YDM_DYNPROB_RHO",           p.rho,         0.0f, 1.0f);
+        readFloatEnv("YDM_DYNPROB_WARP_DECAY",    p.warp_decay,  0.0f, 1.0f);
+        readFloatEnv("YDM_DYNPROB_LAMBDA_W",      p.lambda_w,    0.0f, 100.0f);
+        readFloatEnv("YDM_DYNPROB_W_RES_MAX",     p.w_res_max,   0.0f, 1.0f);
+        readFloatEnv("YDM_DYNPROB_TAU_EPI",       p.tau_epi,     0.0f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_SIGMA_EPI",     p.sigma_epi,   0.01f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_TAU_R",         p.tau_r,       0.0f, 100.0f);
+        readFloatEnv("YDM_DYNPROB_SR_MIN",        p.sr_min,      0.01f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_SR_RATIO",      p.sr_ratio,    0.0f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_A_BD",          p.a_bd,        0.0f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_ALPHA_SCORE",   p.alpha_score, 0.0f, 10.0f);
+        readFloatEnv("YDM_DYNPROB_P_BG",          p.p_bg,        0.0f, 1.0f);
+        readIntEnv("YDM_DYNPROB_F_INLIER_MIN",    p.f_inlier_min, 5, 10000);
+        readIntEnv("YDM_DYNPROB_F_MAX_SAMPLES",   p.f_max_samples, 50, 50000);
+    }
+
     Tracking::Tracking(System *pSys, ORBVocabulary *pVoc, FrameDrawer *pFrameDrawer, MapDrawer *pMapDrawer, Atlas *pAtlas, KeyFrameDatabase *pKFDB, const string &strSettingPath, const int sensor, Settings *settings, const string &_nameSeq) : mState(NO_IMAGES_YET), mSensor(sensor), mTrackedFr(0), mbStep(false), mbOnlyTracking(false), mbMapUpdated(false), mbVO(false), mpORBVocabulary(pVoc), mpKeyFrameDB(pKFDB), mbReadyToInitializate(false), mpSystem(pSys), mpViewer(NULL), bStepByStep(false), mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpAtlas(pAtlas), mnLastRelocFrameId(0), time_recently_lost(5.0), mnInitialFrameId(0), mbCreatedMap(false), mnFirstFrameId(0), mpCamera2(nullptr), mpLastKeyFrame(static_cast<KeyFrame *>(NULL)), mnLastPcdRebuildMapChange(-1), mnLastPcdBigChange(-1)
     {
         // Load camera parameters from settings file
@@ -150,18 +187,11 @@ namespace ORB_SLAM3
 
             // Dynamic probability defaults when Settings object is not provided
             mDynProbParams = DynamicProbParams();
-            if (const char* env = std::getenv("YDM_DYNPROB_TAU_DROP"))
-            {
-                try
-                {
-                    const float v = std::stof(std::string(env));
-                    if (std::isfinite(v)) mDynProbParams.tau_drop = std::max(0.0f, std::min(1.0f, v));
-                }
-                catch (...) {}
-            }
+            ApplyDynProbEnvOverrides(mDynProbParams);
             mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
             MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
             MapPoint::SetDynWMin(mDynProbParams.w_min);
+            InitDiagLog();
         }
 
         initID = 0;
@@ -626,6 +656,7 @@ namespace ORB_SLAM3
 
     Tracking::~Tracking()
     {
+        CloseDiagLog();
         // f_track_stats.close();
     }
 
@@ -636,18 +667,11 @@ namespace ORB_SLAM3
 
         // Dynamic probability parameters
         mDynProbParams = settings->dynamicProbParams();
-        if (const char* env = std::getenv("YDM_DYNPROB_TAU_DROP"))
-        {
-            try
-            {
-                const float v = std::stof(std::string(env));
-                if (std::isfinite(v)) mDynProbParams.tau_drop = std::max(0.0f, std::min(1.0f, v));
-            }
-            catch (...) {}
-        }
+        ApplyDynProbEnvOverrides(mDynProbParams);
         mpDynProbEstimator.reset(new DynamicProbEstimator(mDynProbParams));
         MapPoint::SetDynTauDrop(mDynProbParams.tau_drop);
         MapPoint::SetDynWMin(mDynProbParams.w_min);
+        InitDiagLog();
 
         if (settings->needToUndistort())
         {
@@ -751,58 +775,69 @@ namespace ORB_SLAM3
                     path = std::string(env_path);
                 mDynProbLog.open(path, std::ios::out | std::ios::app);
                 if (mDynProbLog.is_open())
-                    mDynProbLog << "# frame_id mean_p_dyn min_p_dyn max_p_dyn dropped w_sem w_res w_epi N_sem N_res N_epi F_inliers" << std::endl;
+                    mDynProbLog << "# frame_id mean_p_dyn min_p_dyn max_p_dyn dropped w_sem w_res w_epi N_sem N_res N_epi F_inliers stride lk_tracked lk_inliers avg_epi_dist hard_prune" << std::endl;
             }
             mDynProbLogInit = true;
         }
 
-        const bool needYolo = YdmObsNeed(mCurrentFrame.mnId);
-        const bool needFlow = YdmObsNeed(mCurrentFrame.mnId);
-        const bool needEpi = YdmObsNeed(mCurrentFrame.mnId);
+        const bool runYolo    = YdmObsNeed(mCurrentFrame.mnId);
+        const bool runFlowNet = YdmObsNeed(mCurrentFrame.mnId);
+        const bool runEpi     = YdmObsNeed(mCurrentFrame.mnId);  // follow stride (cached sem_map + prior covers non-stride)
+        const bool isStrideFrame = runYolo;
+
+        const bool hasResidual = (!mCurrResidual.empty() &&
+                                  mCurrResidual.size() == mImGray.size() &&
+                                  mCurrResidual.type() == CV_32FC1);
+        const bool hasFlow     = (!mCurrFlowPrevToCurr.empty() &&
+                                  mCurrFlowPrevToCurr.size() == mImGray.size() &&
+                                  mCurrFlowPrevToCurr.type() == CV_32FC2);
 
         DynamicProbInputs in;
-        if (needYolo)
+        in.is_stride_frame = isStrideFrame;
+
+        // Always pass semantic input — on non-stride frames, reuse last YOLO detection
+        // but use cached sem_prob_map to skip expensive distance transform recomputation
+        if (isStrideFrame)
         {
             in.instance_id_mask = mCurrInstanceIdMask;
             in.class_ids = mCurrInstanceClassIds;
             in.class_names = mCurrInstanceClassNames;
             in.scores = mCurrInstanceScores;
+            // cached_sem_prob_map left empty → ComputeSemanticMaps will run
         }
         else
         {
+            // Non-stride: pass cached sem_prob_map, skip raw mask processing
             in.instance_id_mask = cv::Mat();
             in.class_ids.clear();
             in.class_names.clear();
             in.scores.clear();
+            if (!mCachedSemProbMap.empty())
+                in.cached_sem_prob_map = mCachedSemProbMap;
         }
 
-        if (needFlow && !mCurrResidual.empty())
+        if (hasResidual)
         {
-            // Allow using reused/propagated residuals (cache/warp mode) to provide
-            // continuous flow evidence for dynamic probability, as long as sizes match.
-            if (mCurrResidual.size() == mImGray.size() && mCurrResidual.type() == CV_32FC1)
+            in.residual = mCurrResidual;
+            in.out_thr = mCurrResidualThr;
+            if (!mCurrResidualValidMask.empty() &&
+                mCurrResidualValidMask.size() == mImGray.size() &&
+                mCurrResidualValidMask.type() == CV_8UC1)
             {
-                in.residual = mCurrResidual;
-                in.out_thr = mCurrResidualThr;
-                if (!mCurrResidualValidMask.empty() &&
-                    mCurrResidualValidMask.size() == mImGray.size() &&
-                    mCurrResidualValidMask.type() == CV_8UC1)
-                {
-                    in.valid_mask = mCurrResidualValidMask;
-                }
+                in.valid_mask = mCurrResidualValidMask;
             }
         }
 
-        if (needFlow && !mCurrFlowPrevToCurr.empty())
+        if (hasFlow)
         {
-            if (mCurrFlowPrevToCurr.size() == mImGray.size() && mCurrFlowPrevToCurr.type() == CV_32FC2)
-                in.flow_prev_to_cur = mCurrFlowPrevToCurr;
+            in.flow_prev_to_cur = mCurrFlowPrevToCurr;
         }
 
         if (!mPrevDynProbMap.empty())
             in.prob_prev = mPrevDynProbMap;
 
-        if (needEpi)
+        // Pass grays for epipolar only on stride frames
+        if (runEpi && !mLastImGray.empty() && !mImGray.empty())
         {
             in.prev_gray = mLastImGray;
             in.cur_gray = mImGray;
@@ -810,14 +845,23 @@ namespace ORB_SLAM3
 
         mCurrentFrame.mDynTauDrop = mDynProbParams.tau_drop;
 
-        mpDynProbEstimator->ComputeForFrame(mCurrentFrame, in, &mCurrentFrame.mDynProbMap, &mLastDynProbStats);
+        // On stride frames: compute full dense prob_map (for temporal prior + point cloud)
+        // On non-stride frames: skip expensive per-pixel fusion, use warped prior instead
+        cv::Mat *probMapOut = isStrideFrame ? &mCurrentFrame.mDynProbMap : nullptr;
+
+        cv::Mat computedSemMap;
+        mpDynProbEstimator->ComputeForFrame(mCurrentFrame, in, probMapOut, &mLastDynProbStats,
+                                            isStrideFrame ? &computedSemMap : nullptr);
+        if (isStrideFrame && !computedSemMap.empty())
+            mCachedSemProbMap = computedSemMap;
         RecordEpiTime(mLastDynProbStats.epi_ms);
 
-        if (mCurrentFrame.mDynProbMap.empty())
+        // Non-stride frames: warp previous prob_map as temporal prior
+        if (!isStrideFrame || mCurrentFrame.mDynProbMap.empty())
         {
-            if (!in.prob_prev.empty())
+            if (!mPrevDynProbMap.empty())
             {
-                mCurrentFrame.mDynProbMap = in.prob_prev.clone();
+                mCurrentFrame.mDynProbMap = mPrevDynProbMap.clone();
                 DynamicProbEstimator::DecayProbability(mCurrentFrame.mDynProbMap, mDynProbParams.warp_decay);
             }
             else if (!mImGray.empty())
@@ -842,6 +886,27 @@ namespace ORB_SLAM3
             pmax = (mm.second != mCurrentFrame.mvDynProb.end()) ? *mm.second : 0.0f;
         }
 
+        // Determine warp mode string for logging
+        const char* warp_str = "clone";
+        if (!in.flow_prev_to_cur.empty())
+            warp_str = "ffn_warp";
+        else if (mLastDynProbStats.lk_num_inliers > 0)
+            warp_str = "lk_warp";
+
+        const bool hardPruneActive = YdmObsNeed(mCurrentFrame.mnId);
+
+        // Cache per-frame state for diagnostic log
+        mDiag_isStride = isStrideFrame;
+        mDiag_runYolo = runYolo;
+        mDiag_runFlowNet = runFlowNet;
+        mDiag_hasFlow = hasFlow;
+        mDiag_hasResidual = hasResidual;
+        mDiag_warpMode = (!in.flow_prev_to_cur.empty()) ? 1 :
+                         (mLastDynProbStats.lk_num_inliers > 0 ? 2 : 0);
+        mDiag_hardPrune = hardPruneActive;
+        mDiag_pmin = pmin;
+        mDiag_pmax = pmax;
+
         std::cout << "[DYNPROB] mean=" << std::fixed << std::setprecision(3) << mLastDynProbStats.mean_p_dyn
                   << " min=" << pmin
                   << " max=" << pmax
@@ -853,6 +918,14 @@ namespace ORB_SLAM3
                   << " N_res=" << mLastDynProbStats.n_res
                   << " N_epi=" << mLastDynProbStats.n_epi
                   << " F_inliers=" << mLastDynProbStats.f_inliers
+                  << " stride=" << (isStrideFrame ? "Y" : "N")
+                  << " runY=" << runYolo << " runF=" << runFlowNet << " runE=" << runEpi
+                  << " hasF=" << hasFlow << " hasR=" << hasResidual
+                  << " warp=" << warp_str
+                  << " lk_pts=" << mLastDynProbStats.lk_num_tracked
+                  << " lk_inl=" << mLastDynProbStats.lk_num_inliers
+                  << " avg_epi_d=" << mLastDynProbStats.avg_epi_dist
+                  << " hard_prune=" << (hardPruneActive ? "Y" : "N")
                   << std::endl;
 
         if (mDynProbLog.is_open())
@@ -869,7 +942,12 @@ namespace ORB_SLAM3
                         << mLastDynProbStats.n_sem << " "
                         << mLastDynProbStats.n_res << " "
                         << mLastDynProbStats.n_epi << " "
-                        << mLastDynProbStats.f_inliers << std::endl;
+                        << mLastDynProbStats.f_inliers << " "
+                        << (isStrideFrame ? 1 : 0) << " "
+                        << mLastDynProbStats.lk_num_tracked << " "
+                        << mLastDynProbStats.lk_num_inliers << " "
+                        << mLastDynProbStats.avg_epi_dist << " "
+                        << (hardPruneActive ? 1 : 0) << std::endl;
         }
     }
 
@@ -5616,7 +5694,8 @@ void Tracking::VerifyAndPruneFeatures() {
     }
 
     cv::Mat refined_mask = cv::Mat::zeros(depth_for_mask.size(), CV_8UC1);
-    const bool debug_only = (!ydm_dyn_hard) && (std::getenv("YDM_VERIFY_DEBUG_ONLY") && std::string(std::getenv("YDM_VERIFY_DEBUG_ONLY")) == "1");
+    const bool isStrideFrame_vp = YdmObsNeed(mCurrentFrame.mnId);
+    const bool debug_only = (!ydm_dyn_hard) || (!isStrideFrame_vp);
     int kForceYoloOnlyFrames = 10;
     if (const char* env = std::getenv("YDM_FORCE_YOLO_ONLY_FRAMES"))
     {
@@ -6796,6 +6875,175 @@ void Tracking::RecordTrackTime(double ms) {
     mPerfStats.track_localmap_ms = ms;
 }
 
+// ========== YDM Diagnostic Log ==========
+
+void Tracking::InitDiagLog() {
+    if (mDiagLogInit) return;
+    mDiagLogInit = true;
+
+    const char* env = std::getenv("YDM_DIAG_LOG");
+    if (!env || std::string(env) != "1") {
+        mDiagLogEnabled = false;
+        return;
+    }
+
+    std::string path = "/tmp/ydm_diag.csv";
+    const char* env_path = std::getenv("YDM_DIAG_LOG_PATH");
+    if (env_path && std::strlen(env_path) > 0)
+        path = std::string(env_path);
+
+    mDiagLog.open(path, std::ios::out | std::ios::trunc);
+    if (!mDiagLog.is_open()) {
+        std::cerr << "[DIAG] Failed to open " << path << std::endl;
+        mDiagLogEnabled = false;
+        return;
+    }
+
+    mDiagLogEnabled = true;
+    mDiagFirstFrameTime = std::chrono::steady_clock::now();
+
+    // Write CSV header
+    mDiagLog << "frame_id,timestamp,wall_clock_ms,"
+             << "track_state,is_keyframe,num_keyframes,num_mappoints,"
+             << "matches_inliers,is_vo,reloc_frame_id,"
+             << "tx,ty,tz,qx,qy,qz,qw,"
+             << "vx,vy,vz,"
+             << "n_features,n_close_mp,n_outlier,n_dyn_outlier,"
+             << "mean_p_dyn,min_p_dyn,max_p_dyn,dropped,"
+             << "w_sem,w_res,w_epi,n_sem,n_res,n_epi,"
+             << "f_inliers,avg_epi_dist,"
+             << "is_stride,run_yolo,run_flownet,has_flow,has_residual,"
+             << "warp_mode,lk_tracked,lk_inliers,hard_prune,"
+             << "ms_yolo,ms_orb,ms_flownet,ms_epi,"
+             << "ms_verify,ms_pose,ms_track_local,ms_total,"
+             << "cfg_tau_drop,cfg_rho,cfg_warp_decay,cfg_lambda_w,"
+             << "cfg_tau_epi,cfg_sigma_epi,cfg_stride,cfg_warmup"
+             << std::endl;
+
+    std::cout << "[DIAG] Diagnostic log opened: " << path << std::endl;
+}
+
+void Tracking::WriteDiagRow() {
+    if (!mDiagLogEnabled || !mDiagLog.is_open()) return;
+
+    auto now = std::chrono::steady_clock::now();
+    double wall_ms = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+        now - mDiagFirstFrameTime).count();
+
+    // Pose: extract translation + quaternion from Tcw inverse (camera→world)
+    float tx = 0, ty = 0, tz = 0, qx = 0, qy = 0, qz = 0, qw = 1;
+    if (!mCurrentFrame.GetPose().matrix().isZero(0)) {
+        Sophus::SE3f Twc = mCurrentFrame.GetPose().inverse();
+        Eigen::Vector3f t = Twc.translation();
+        Eigen::Quaternionf q(Twc.rotationMatrix());
+        tx = t.x(); ty = t.y(); tz = t.z();
+        qx = q.x(); qy = q.y(); qz = q.z(); qw = q.w();
+    }
+
+    // Velocity
+    float vx = 0, vy = 0, vz = 0;
+    if (mbVelocity) {
+        Eigen::Vector3f vt = mVelocity.translation();
+        vx = vt.x(); vy = vt.y(); vz = vt.z();
+    }
+
+    // Feature counts
+    int n_features = mCurrentFrame.N;
+    int n_close_mp = 0, n_outlier = 0, n_dyn_outlier = 0;
+    for (int i = 0; i < mCurrentFrame.N; i++) {
+        MapPoint* pMP = mCurrentFrame.mvpMapPoints[i];
+        if (pMP && !pMP->isBad()) {
+            if (mCurrentFrame.mvDepth[i] > 0 && mCurrentFrame.mvDepth[i] < mThDepth)
+                n_close_mp++;
+        }
+        if (mCurrentFrame.mvbOutlier[i])
+            n_outlier++;
+        if (i < (int)mCurrentFrame.mvbDynOutlier.size() && mCurrentFrame.mvbDynOutlier[i])
+            n_dyn_outlier++;
+    }
+
+    // Keyframe / map info
+    bool is_kf = (mCurrentFrame.mnId == mnLastKeyFrameId);
+    Map* pMap = mpAtlas ? mpAtlas->GetCurrentMap() : nullptr;
+    int num_kf = pMap ? pMap->KeyFramesInMap() : 0;
+    int num_mp = pMap ? pMap->MapPointsInMap() : 0;
+
+    // Config snapshot: only first row
+    static bool cfg_written = false;
+
+    mDiagLog << std::fixed << std::setprecision(6);
+    mDiagLog << mCurrentFrame.mnId << ","
+             << mCurrentFrame.mTimeStamp << ","
+             << std::setprecision(2) << wall_ms << ","
+             << static_cast<int>(mState) << ","
+             << (is_kf ? 1 : 0) << ","
+             << num_kf << "," << num_mp << ","
+             << mnMatchesInliers << ","
+             << (mbVO ? 1 : 0) << ","
+             << mnLastRelocFrameId << ","
+             << std::setprecision(6)
+             << tx << "," << ty << "," << tz << ","
+             << qx << "," << qy << "," << qz << "," << qw << ","
+             << vx << "," << vy << "," << vz << ","
+             << n_features << "," << n_close_mp << ","
+             << n_outlier << "," << n_dyn_outlier << ","
+             << mLastDynProbStats.mean_p_dyn << ","
+             << mDiag_pmin << "," << mDiag_pmax << ","
+             << mLastDynProbStats.dropped << ","
+             << mLastDynProbStats.w_sem << ","
+             << mLastDynProbStats.w_res << ","
+             << mLastDynProbStats.w_epi << ","
+             << mLastDynProbStats.n_sem << ","
+             << mLastDynProbStats.n_res << ","
+             << mLastDynProbStats.n_epi << ","
+             << mLastDynProbStats.f_inliers << ","
+             << mLastDynProbStats.avg_epi_dist << ","
+             << (mDiag_isStride ? 1 : 0) << ","
+             << (mDiag_runYolo ? 1 : 0) << ","
+             << (mDiag_runFlowNet ? 1 : 0) << ","
+             << (mDiag_hasFlow ? 1 : 0) << ","
+             << (mDiag_hasResidual ? 1 : 0) << ","
+             << mDiag_warpMode << ","
+             << mLastDynProbStats.lk_num_tracked << ","
+             << mLastDynProbStats.lk_num_inliers << ","
+             << (mDiag_hardPrune ? 1 : 0) << ","
+             << std::setprecision(2)
+             << mPerfStats.yolo_ms << ","
+             << mPerfStats.orb_extract_ms << ","
+             << mPerfStats.flownet_ms << ","
+             << mPerfStats.epi_ms << ","
+             << mPerfStats.verify_prune_ms << ","
+             << mPerfStats.pose_predict_ms << ","
+             << mPerfStats.track_localmap_ms << ","
+             << mPerfStats.total_frame_ms << ",";
+
+    // Config snapshot: only first data row
+    if (!cfg_written) {
+        cfg_written = true;
+        mDiagLog << std::setprecision(4)
+                 << mDynProbParams.tau_drop << ","
+                 << mDynProbParams.rho << ","
+                 << mDynProbParams.warp_decay << ","
+                 << mDynProbParams.lambda_w << ","
+                 << mDynProbParams.tau_epi << ","
+                 << mDynProbParams.sigma_epi << ","
+                 << YdmObsStride() << ","
+                 << YdmObsWarmupFrames();
+    } else {
+        mDiagLog << ",,,,,,,";
+    }
+    mDiagLog << std::endl;
+}
+
+void Tracking::CloseDiagLog() {
+    if (mDiagLog.is_open()) {
+        mDiagLog.flush();
+        mDiagLog.close();
+        std::cout << "[DIAG] Diagnostic log closed." << std::endl;
+    }
+    mDiagLogEnabled = false;
+}
+
 void Tracking::EndFrameTiming() {
     auto now = std::chrono::steady_clock::now();
     double total_ms = std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
@@ -6813,6 +7061,7 @@ void Tracking::EndFrameTiming() {
         total_ms
     );
     
+    WriteDiagRow();
     mPerfStats.PrintStats();
 }
 

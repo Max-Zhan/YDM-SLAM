@@ -24,6 +24,9 @@ struct DynamicProbStats {
     float w_epi = 0.0f;
     int f_inliers = 0;
     double epi_ms = 0.0; // epipolar computation time (ms)
+    int lk_num_tracked = 0;
+    int lk_num_inliers = 0;
+    float avg_epi_dist = 0.0f;
 };
 
 struct DynamicProbInputs {
@@ -32,6 +35,9 @@ struct DynamicProbInputs {
     std::vector<int> class_ids;          // size N
     std::vector<std::string> class_names; // size N (optional)
     std::vector<float> scores;           // size N
+
+    // Pre-computed semantic prob map (skip ComputeSemanticMaps if non-empty)
+    cv::Mat cached_sem_prob_map;         // CV_32FC1
 
     // Flow residual
     cv::Mat residual;                    // CV_32FC1
@@ -45,6 +51,9 @@ struct DynamicProbInputs {
     // Epipolar
     cv::Mat prev_gray;                   // CV_8UC1
     cv::Mat cur_gray;                    // CV_8UC1
+
+    // Stride info
+    bool is_stride_frame = true;
 };
 
 class DynamicProbEstimator {
@@ -58,7 +67,8 @@ public:
     void ComputeForFrame(Frame &frame,
                          const DynamicProbInputs &in,
                          cv::Mat *out_prob_map,
-                         DynamicProbStats *stats);
+                         DynamicProbStats *stats,
+                         cv::Mat *out_sem_prob_map = nullptr);
 
     // Utility: warp probability map using flow (prev->cur)
         static void WarpProbability(const cv::Mat &prob_prev,

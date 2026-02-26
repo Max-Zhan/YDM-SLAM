@@ -32,10 +32,12 @@ struct DynamicProbParams {
 
     // Weights
     float lambda_w = 5.0f;
+    float w_res_max = 1.0f;          // cap on residual weight (1.0 = no cap)
 
     // Hard gate
     float tau_drop = 0.7f;
     float w_min = 1e-3f;          // minimum static weight for optimization
+    float w_soft_th = 0.0f;       // soft weight threshold: p_dyn < w_soft_th → weight=1.0 (no penalty)
 
     // MapPoint log-odds update
     float rho = 0.99f;

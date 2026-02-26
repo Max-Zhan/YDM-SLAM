@@ -1,0 +1,73 @@
+
+╔══════════════════════════════════════════════╗
+║   YDM-SLAM Multi-Dataset Experiment          ║
+║   Runs per dataset: 3                        ║
+╚══════════════════════════════════════════════╝
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_walking_xyz
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.438274
+  Run 2/3 ...
+    APE RMSE: 0.709374
+  Run 3/3 ...
+    APE RMSE: 0.423994
+  Best: run_3 (RMSE=0.423994)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_walking_static
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.168047
+  Run 2/3 ...
+    APE RMSE: 0.068681
+  Run 3/3 ...
+    APE RMSE: 0.115536
+  Best: run_2 (RMSE=0.068681)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_sitting_xyz
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.009371
+  Run 2/3 ...
+    APE RMSE: 0.009920
+  Run 3/3 ...
+    APE RMSE: 0.009299
+  Best: run_3 (RMSE=0.009299)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr3_sitting_static
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.012823
+  Run 2/3 ...
+    APE RMSE: 0.012080
+  Run 3/3 ...
+    APE RMSE: 0.013533
+  Best: run_2 (RMSE=0.012080)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Dataset: fr2_desk_with_person
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Run 1/3 ...
+    APE RMSE: 0.013682
+  Run 2/3 ...
+    APE RMSE: 0.013037
+  Run 3/3 ...
+    APE RMSE: 0.015551
+  Best: run_2 (RMSE=0.013037)
+
+╔══════════════════════════════════════════════╗
+║   Experiment Complete                         ║
+╚══════════════════════════════════════════════╝
+
+YDM-SLAM Experiment Summary - 2026年 02月 26日 星期四 10:52:14 CST
+==========================================
+  fr3_walking_xyz: best_rmse=0.423994 (run 3)
+  fr3_walking_static: best_rmse=0.068681 (run 2)
+  fr3_sitting_xyz: best_rmse=0.009299 (run 3)
+  fr3_sitting_static: best_rmse=0.012080 (run 2)
+  fr2_desk_with_person: best_rmse=0.013037 (run 2)
